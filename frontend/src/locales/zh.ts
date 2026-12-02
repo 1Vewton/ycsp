@@ -53,6 +53,8 @@ export const zhMessages = {
     '化学式第 {position} 个字符“{character}”看不懂。只支持元素符号和下标数字，例如 CaF2。',
   formula_unbalanced_parentheses: '化学式 {formula} 的括号没有配对，请检查左右括号。',
   formula_zero_count: '化学式 {formula} 里有下标 0，元素个数至少是 1。',
+  single_element_count:
+    '平台目前只预测简单的单质固体（化学式里每个元素按 1 个原子计）；{formula} 看起来是分子或多原子单质，暂不覆盖。可以试试 C、Si、Cu、Fe 这类单质固体。',
   formula_charge_unbalanced: '化学式 {formula} 的正负电荷加起来不是 0，请检查下标。',
   valence_not_supported:
     '化学式 {formula} 本身可能没问题，但它含有平台暂未收录的价态（例如 Fe³⁺ 或过氧根 O₂²⁻）。可以换一种常见物质试试，或请老师帮助。',

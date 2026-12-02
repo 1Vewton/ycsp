@@ -143,10 +143,30 @@ METALLIC_RADII_PICOMETERS: dict[str, float] = {
     "Pb": 175.0,
 }
 
-# 这些元素在常见化合物里会出现多种价态（如 Fe²⁺/Fe³⁺、Ti³⁺/Ti⁴⁺；
-# O²⁻/O₂²⁻、S²⁻/S₂²⁻）。平台只收录一种简单离子价态；
-# 电荷配不上时用它区分“下标可能写错”和“价态暂未收录”。
-MULTIVALENT_ION_SYMBOLS: frozenset[str] = frozenset({"Fe", "Ti", "O", "S"})
+# 这些化学式在课本里很常见，但使用了平台未收录的价态（Fe³⁺、Ti³⁺、
+# 过氧根 / 超氧根 O₂²⁻ / O₂⁻、二硫根 S₂²⁻）。只有命中这里的式子才提示“价态未收录”；
+# 像 NaO 这样的普通电荷不平衡仍提示“检查下标”。
+UNSUPPORTED_VALENCE_FORMULAS: frozenset[str] = frozenset(
+    {
+        "Fe2O3",
+        "Fe3O4",
+        "Fe2S3",
+        "FeCl3",
+        "FeBr3",
+        "Ti2O3",
+        "Ti2S3",
+        "TiCl3",
+        "Na2O2",
+        "K2O2",
+        "CaO2",
+        "BaO2",
+        "MgO2",
+        "NaO2",
+        "KO2",
+        "CsO2",
+        "FeS2",
+    }
+)
 
 # 单质以金刚石型共价晶体存在的元素（课本常见的三个）。
 DIAMOND_FORMING_ELEMENTS: frozenset[str] = frozenset({"C", "Si", "Ge"})

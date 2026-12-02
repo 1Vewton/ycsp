@@ -9,6 +9,7 @@ from math import sqrt
 import pytest
 
 from app.constants.structures import (
+    HexagonalClosePackedCellParameters,
     PROTOTYPE_ANTIFLUORITE,
     PROTOTYPE_COORDINATION_NUMBERS,
     PROTOTYPE_FLUORITE,
@@ -165,6 +166,18 @@ def test_hexagonal_close_packed_uses_ideal_axial_ratio():
     assert cell.edge_c_angstrom == pytest.approx(sqrt(8.0 / 3.0) * cell.edge_a_angstrom)
     assert cell.angle_gamma_degree == pytest.approx(120.0)
     assert atoms_per_symbol(cell) == {"Mg": 2}
+
+
+def test_hexagonal_close_packed_measured_keeps_the_experimental_ratio():
+    parameters = HexagonalClosePackedCellParameters(2.6649, 4.9468)
+    cell = prototypes.build_hexagonal_close_packed_measured(
+        COMMON_ELEMENTS["Zn"], parameters,
+    )
+
+    assert cell.edge_a_angstrom == pytest.approx(parameters.edge_a_angstrom)
+    assert cell.edge_c_angstrom == pytest.approx(parameters.edge_c_angstrom)
+    assert cell.edge_c_angstrom / cell.edge_a_angstrom > 1.8
+    assert atoms_per_symbol(cell) == {"Zn": 2}
 
 
 def test_every_fractional_coordinate_stays_inside_the_cell():

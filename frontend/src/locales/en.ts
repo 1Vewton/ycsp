@@ -63,6 +63,8 @@ export const enMessages = {
     'Character "{character}" at position {position} is not understood. Only element symbols and subscript numbers are supported, for example CaF2.',
   formula_unbalanced_parentheses: 'The brackets in {formula} are not balanced. Please check them.',
   formula_zero_count: 'The formula {formula} contains a 0 subscript; every element count is at least 1.',
+  single_element_count:
+    'This platform predicts simple elemental solids with one atom per formula unit; {formula} looks like a molecular or multi-atom form. Try C, Si, Cu or Fe instead.',
   formula_charge_unbalanced:
     'The positive and negative charges in {formula} do not cancel out. Please check the subscripts.',
   valence_not_supported:

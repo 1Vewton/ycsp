@@ -13,6 +13,7 @@ from app.constants.structures import (
     HEXAGONAL_CLOSE_PACKED_SITES,
     HEXAGONAL_GAMMA_DEGREE,
     IDEAL_HEXAGONAL_AXIAL_RATIO,
+    HexagonalClosePackedCellParameters,
     IDEAL_WURTZITE_ANION_U,
     OCTAHEDRAL_HOLE_SITES,
     RIGHT_ANGLE_DEGREE,
@@ -207,18 +208,34 @@ def build_body_centered_cubic(element: Element, radius_picometers: float) -> Uni
 
 
 def build_hexagonal_close_packed(element: Element, radius_picometers: float) -> UnitCell:
-    """六方最密堆积：底面棱长 a = 2r，高 c = 1.633a。"""
+    """六方最密堆积（理想模型）：底面棱长 a = 2r，高 c = 1.633a。"""
     edge = 2 * angstrom_from_picometers(radius_picometers)
-    height = IDEAL_HEXAGONAL_AXIAL_RATIO * edge
-    atoms = _atoms_at(HEXAGONAL_CLOSE_PACKED_SITES, element)
+    return _hexagonal_close_packed_cell(
+        element, edge, IDEAL_HEXAGONAL_AXIAL_RATIO * edge,
+    )
+
+
+def build_hexagonal_close_packed_measured(
+    element: Element, parameters: HexagonalClosePackedCellParameters,
+) -> UnitCell:
+    """六方最密堆积（实测晶胞）：保留实验测得的 a、c，不用理想 c/a。"""
+    return _hexagonal_close_packed_cell(
+        element, parameters.edge_a_angstrom, parameters.edge_c_angstrom,
+    )
+
+
+def _hexagonal_close_packed_cell(
+    element: Element, edge_a_angstrom: float, edge_c_angstrom: float,
+) -> UnitCell:
+    """按 HCP 原子位置组装六方晶胞。"""
     return UnitCell(
-        edge_a_angstrom=edge,
-        edge_b_angstrom=edge,
-        edge_c_angstrom=height,
+        edge_a_angstrom=edge_a_angstrom,
+        edge_b_angstrom=edge_a_angstrom,
+        edge_c_angstrom=edge_c_angstrom,
         angle_alpha_degree=RIGHT_ANGLE_DEGREE,
         angle_beta_degree=RIGHT_ANGLE_DEGREE,
         angle_gamma_degree=HEXAGONAL_GAMMA_DEGREE,
-        atoms=atoms,
+        atoms=_atoms_at(HEXAGONAL_CLOSE_PACKED_SITES, element),
     )
 
 

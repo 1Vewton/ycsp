@@ -5,8 +5,11 @@ from pathlib import Path
 
 import app.constants
 from app.constants.structures import (
+    HEXAGONAL_CLOSE_PACKED_CELL_PARAMETERS,
     KNOWN_IONIC_STRUCTURES,
+    METAL_STRUCTURE_TYPES,
     POLYMORPHIC_WURTZITE_FORMULAS,
+    PROTOTYPE_HEXAGONAL_CLOSE_PACKED,
     PROTOTYPE_RUTILE,
     PROTOTYPE_WURTZITE,
     RUTILE_CELL_PARAMETERS,
@@ -53,4 +56,19 @@ def test_every_wurtzite_and_rutile_compound_has_cell_parameters():
     assert all(
         0.0 < parameters.anion_position_u < 0.5
         for parameters in RUTILE_CELL_PARAMETERS.values()
+    )
+
+
+def test_every_hexagonal_metal_has_measured_cell_parameters():
+    """HCP 金属用实测 a、c；Zn 等 c/a 非理想的金属不能被画成理想晶胞。"""
+    hcp_metals = {
+        symbol
+        for symbol, prototype in METAL_STRUCTURE_TYPES.items()
+        if prototype == PROTOTYPE_HEXAGONAL_CLOSE_PACKED
+    }
+
+    assert hcp_metals == set(HEXAGONAL_CLOSE_PACKED_CELL_PARAMETERS)
+    assert all(
+        parameters.edge_a_angstrom > 0 and parameters.edge_c_angstrom > 0
+        for parameters in HEXAGONAL_CLOSE_PACKED_CELL_PARAMETERS.values()
     )

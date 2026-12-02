@@ -61,7 +61,7 @@ METAL_STRUCTURE_TYPES: dict[str, str] = {
     "Zn": PROTOTYPE_HEXAGONAL_CLOSE_PACKED,
 }
 
-# 课本经典离子化合物的实测结构型（含 1:1 与 1:2）。
+# 课本经典离子化合物的实测结构型（含 1:1、1:2 与 2:1）。
 # 半径比规则只是经验规律，边界附近会判错（例如 KCl 比值约 0.76，规则判成 8 配位，
 # 实测却是 NaCl 型），所以这些化合物直接采用实验数据，并在结果里说明差异。
 KNOWN_IONIC_STRUCTURES: dict[str, str] = {
@@ -89,6 +89,10 @@ KNOWN_IONIC_STRUCTURES: dict[str, str] = {
     "CaF2": PROTOTYPE_FLUORITE,
     "MgF2": PROTOTYPE_RUTILE,
     "TiO2": PROTOTYPE_RUTILE,
+    "Na2O": PROTOTYPE_ANTIFLUORITE,
+    "K2O": PROTOTYPE_ANTIFLUORITE,
+    "Na2S": PROTOTYPE_ANTIFLUORITE,
+    "K2S": PROTOTYPE_ANTIFLUORITE,
 }
 
 
@@ -120,6 +124,25 @@ WURTZITE_CELL_PARAMETERS: dict[str, WurtziteCellParameters] = {
 RUTILE_CELL_PARAMETERS: dict[str, RutileCellParameters] = {
     "MgF2": RutileCellParameters(4.6210, 3.0520, 0.3050),
     "TiO2": RutileCellParameters(4.5937, 2.9587, 0.3048),
+}
+
+
+class HexagonalClosePackedCellParameters(NamedTuple):
+    """六方最密堆积金属的实测晶胞参数（Å）；c/a 不必等于理想值。"""
+
+    edge_a_angstrom: float
+    edge_c_angstrom: float
+
+
+# 常见 HCP 金属的实测晶胞参数（Å）。Zn 的 c/a 约为 1.856，明显偏离
+# 理想值 1.633，所以不能统一用硬球模型的理想高度。
+HEXAGONAL_CLOSE_PACKED_CELL_PARAMETERS: dict[
+    str, HexagonalClosePackedCellParameters
+] = {
+    "Mg": HexagonalClosePackedCellParameters(3.2094, 5.2108),
+    "Ti": HexagonalClosePackedCellParameters(2.9508, 4.6855),
+    "Co": HexagonalClosePackedCellParameters(2.5071, 4.0695),
+    "Zn": HexagonalClosePackedCellParameters(2.6649, 4.9468),
 }
 
 # 这些物质除了六方纤锌矿型，还有别的常见晶型（例如 ZnS 的立方闪锌矿型），

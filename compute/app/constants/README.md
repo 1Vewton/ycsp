@@ -6,8 +6,8 @@ Data and pure constants are centralized here: `domain` contains only types and r
 
 | File | Purpose |
 | --- | --- |
-| `elements.py` | Element properties: atomic number, Pauling electronegativity, ionic / covalent / metallic radii, diamond-forming elements, common ionic charges |
-| `structures.py` | Structure prototypes: IDs, coordination numbers, fractional coordinates, geometric ratios, measured structure tables for metals and classic textbook ionic compounds, and measured cell parameters for wurtzite / rutile |
+| `elements.py` | Element properties: atomic number, Pauling electronegativity, ionic / covalent / metallic radii, diamond-forming elements, common ionic charges, and the explicit list of formulas that use an unsupported valence |
+| `structures.py` | Structure prototypes: IDs, coordination numbers, fractional coordinates, geometric ratios, measured structure tables for metals and classic textbook ionic compounds, and measured cell parameters for wurtzite / rutile / HCP metals |
 | `prediction_rules.py` | Thresholds: Pauling radius-ratio boundaries, near-boundary tolerance, electronegativity-difference threshold |
 | `codes.py` | All status codes: response status, result rationale, result caveats, errors |
 

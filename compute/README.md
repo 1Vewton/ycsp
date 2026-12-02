@@ -68,9 +68,9 @@ It first classifies the crystal type from the composition, then applies textbook
 | --- | --- | --- |
 | Ionic crystal | One metal cation + one anion, with charge balance | 1:1 uses the Pauling radius ratio (ZnO / ZnS use the measured wurtzite cell); 1:2 / 2:1 use fluorite / antifluorite (MgF2 / TiO2 use the measured rutile cell) |
 | Covalent crystal | C / Si / Ge element; two nonmetals in 1:1 (e.g. SiC) | Diamond type; SiC uses zinc blende |
-| Metallic crystal | Only one metal element | Face-centered cubic / body-centered cubic / hexagonal close-packed (from an experimental table) |
+| Metallic crystal | Only one metal element | Face-centered cubic / body-centered cubic / hexagonal close-packed (from an experimental table); HCP Mg / Ti / Co / Zn use measured a and c |
 
-Textbook compounds with measured cells use experimental data: ZnO / ZnS are wurtzite, MgF2 / TiO2 are rutile, and the 1:1 compounds in `KNOWN_IONIC_STRUCTURES` override the radius-ratio rule.
+Textbook compounds with measured cells use experimental data: ZnO / ZnS are wurtzite, MgF2 / TiO2 are rutile, and the compounds in `KNOWN_IONIC_STRUCTURES` (including Na2O / K2O antifluorite) override the radius-ratio rule.
 
 Coordination numbers are reported for the cation (or metal atom): in antifluorite, Na⁺ fills tetrahedral holes and is 4-coordinate (O²⁻ is 8-coordinate).
 
@@ -84,10 +84,11 @@ This stage uses only the standard library `math`; NumPy will be introduced when 
 
 - **The radius ratio is only an empirical rule**: when the ratio is close to a boundary, either coordination number may occur; such results are marked with `caveat_near_boundary`.
   KCl has a ratio of about 0.76, so the rule predicts 8-coordination, but the measured structure is NaCl type. Classic textbook compounds therefore use experimental data (`KNOWN_IONIC_STRUCTURES` in `app/constants/structures.py`) and explain the difference with `rule_experimental_override`, `rule_wurtzite_experimental`, or `rule_rutile_experimental`.
-- **Metal packing cannot be derived from composition alone** (the same metal may have different structures at different temperatures); structure types come from experimental data, and the UI must say so (`caveat_metal_structure_experimental`).
+- **Metal packing cannot be derived from composition alone** (the same metal may have different structures at different temperatures); structure types come from experimental data, and the UI must say so (`caveat_metal_structure_experimental`). HCP metals (Mg / Ti / Co / Zn) use measured a and c; Zn's measured c/a is about 1.856, not the ideal 1.633.
 - **Wurtzite is covered for ZnO / ZnS with measured cells**: both use the hexagonal wurtzite type. ZnS also has a cubic zinc blende form, so its result carries `caveat_polymorph`.
-- **1:2 / 2:1 structure types are chosen by ion count ratio** (fluorite / antifluorite, e.g. CaF₂, Na₂O); MgF₂ and TiO₂ are measured rutile types and use their measured cells. Compositions without an experimental structure entry always get `caveat_stoichiometry_empirical` (the result is inferred from the ion ratio); when the radius ratio also falls outside the ideal range, `caveat_stoichiometry_outside_band` is added and tells students to trust experiment.
-- **Multiple oxidation states / peroxides / polysulfides are not guessed**: the platform stores one simple ionic valence per element. Formulas that may be valid but use an uncovered valence, such as Fe₂O₃, Ti₂O₃, Na₂O₂ and FeS₂, return `valence_not_supported` instead of the misleading charge-unbalanced "check the subscripts" error.
+- **1:2 / 2:1 structure types are chosen by ion count ratio** (fluorite / antifluorite, e.g. CaF₂, Na₂O, K₂O); MgF₂ and TiO₂ are measured rutile types and use their measured cells. Textbook compounds in `KNOWN_IONIC_STRUCTURES` carry `caveat_confirmed_by_experiment`. Compositions without an experimental structure entry get `caveat_stoichiometry_empirical` (the result is inferred from the ion ratio); when the radius ratio also falls outside the ideal range, `caveat_stoichiometry_outside_band` is added and tells students to trust experiment.
+- **Multiple oxidation states / peroxides / polysulfides are not guessed**: the platform stores one simple ionic valence per element. A small explicit list (`UNSUPPORTED_VALENCE_FORMULAS`, e.g. Fe₂O₃, Ti₂O₃, Na₂O₂, FeS₂) returns `valence_not_supported`; ordinary charge mismatches such as `NaO` still return `formula_charge_unbalanced` so students check the subscripts.
+- **Single-element formulas must have one atom per formula unit**: `C`, `Si`, `Cu` are supported; `C2`, `C60`, `Na2` return `single_element_count` instead of silently treating them as the elemental solid.
 - Only the three crystal types above are covered; multi-element formulas (e.g. CaCO₃), 2:3 stoichiometry (e.g. Al₂O₃), and 3-coordination structures return
   `composition_not_supported` / `radius_ratio_too_small` instead of guessing a result.
 - The computation is pure arithmetic and finishes in milliseconds, so no progress bar or cancel control is needed.

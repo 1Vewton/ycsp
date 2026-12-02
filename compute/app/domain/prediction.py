@@ -24,6 +24,7 @@ from app.constants.codes import (
     ERROR_ELEMENT_DATA_MISSING,
     ERROR_FORMULA_CHARGE_UNBALANCED,
     ERROR_RADIUS_RATIO_TOO_SMALL,
+    ERROR_SINGLE_ELEMENT_COUNT,
     ERROR_VALENCE_NOT_SUPPORTED,
     RULE_ANTIFLUORITE_STOICHIOMETRY,
     RULE_DIAMOND_COVALENT,
@@ -39,7 +40,7 @@ from app.constants.elements import (
     ANION_CHARGES,
     CATION_CHARGES,
     DIAMOND_FORMING_ELEMENTS,
-    MULTIVALENT_ION_SYMBOLS,
+    UNSUPPORTED_VALENCE_FORMULAS,
 )
 from app.constants.prediction_rules import (
     IONIC_ELECTRONEGATIVITY_THRESHOLD,
@@ -51,6 +52,7 @@ from app.constants.prediction_rules import (
     RADIUS_RATIO_TETRAHEDRAL_LOWER,
 )
 from app.constants.structures import (
+    HEXAGONAL_CLOSE_PACKED_CELL_PARAMETERS,
     KNOWN_IONIC_STRUCTURES,
     METAL_STRUCTURE_TYPES,
     POLYMORPHIC_WURTZITE_FORMULAS,
@@ -154,18 +156,33 @@ def predict_structure(formula: str) -> PredictionResult:
 
 def _predict_single_element(composition: Composition) -> PredictionResult:
     (symbol,) = composition.counts
+    if symbol not in METAL_STRUCTURE_TYPES and symbol not in DIAMOND_FORMING_ELEMENTS:
+        raise _unsupported(composition)
+
+    # 平台只把“一种元素、一个原子”的式子当作单质固体；
+    # Na2、C60 这类多原子单质（或分子）暂不猜测其晶体结构。
+    if composition.counts[symbol] != 1:
+        raise DomainError(
+            Notice(ERROR_SINGLE_ELEMENT_COUNT, {"formula": composition.formula})
+        )
+
     if symbol in METAL_STRUCTURE_TYPES:
         return _predict_metal(composition, symbol)
-    if symbol in DIAMOND_FORMING_ELEMENTS:
-        return _predict_nonmetal_diamond(composition, symbol)
-    raise _unsupported(composition)
+    return _predict_nonmetal_diamond(composition, symbol)
 
 
 def _predict_metal(composition: Composition, symbol: str) -> PredictionResult:
     """金属晶体：结构型直接取实验数据，并明确告诉学生这一点。"""
     radius_picometers = _require_metallic_radius(symbol)
     prototype = METAL_STRUCTURE_TYPES[symbol]
-    cell = _METAL_CELL_BUILDERS[prototype](COMMON_ELEMENTS[symbol], radius_picometers)
+    hcp_parameters = HEXAGONAL_CLOSE_PACKED_CELL_PARAMETERS.get(symbol)
+    if prototype == PROTOTYPE_HEXAGONAL_CLOSE_PACKED and hcp_parameters is not None:
+        # HCP 金属的 c/a 不一定是理想值（Zn 尤其明显），优先使用实测晶胞。
+        cell = prototypes.build_hexagonal_close_packed_measured(
+            COMMON_ELEMENTS[symbol], hcp_parameters,
+        )
+    else:
+        cell = _METAL_CELL_BUILDERS[prototype](COMMON_ELEMENTS[symbol], radius_picometers)
     return _result(
         composition=composition,
         family=FAMILY_METALLIC,
@@ -256,12 +273,12 @@ def _classify_ionic_pair(composition: Composition) -> IonicPair:
     cation_count = composition.counts[cation_symbol]
     anion_count = composition.counts[anion_symbol]
     if cation_count * cation_charge != anion_count * anion_charge:
-        # Fe₂O₃、Ti₂O₃、Na₂O₂、FeS₂ 这类式子本身可能合法，只是平台只收录了单一价态；
-        # 不要让学生误以为一定是下标写错了。
-        if (
-            cation_symbol in MULTIVALENT_ION_SYMBOLS
-            or anion_symbol in MULTIVALENT_ION_SYMBOLS
-        ):
+        # 只有明确收录的变价式子才提示“价态暂未收录”，例如 Fe₂O₃、Ti₂O₃、
+        # Na₂O₂、FeS₂；像 NaO 这样普通的电荷不平衡应提示检查下标。
+        formula_key = _ionic_formula_key(
+            cation_symbol, cation_count, anion_symbol, anion_count,
+        )
+        if formula_key in UNSUPPORTED_VALENCE_FORMULAS:
             raise DomainError(
                 Notice(ERROR_VALENCE_NOT_SUPPORTED, {"formula": composition.formula})
             )
@@ -283,9 +300,11 @@ def _classify_ionic_pair(composition: Composition) -> IonicPair:
         electronegativity_difference=abs(
             _require_electronegativity(cation_symbol) - _require_electronegativity(anion_symbol)
         ),
-        formula_key=(
-            f"{cation_symbol}{_count_suffix(reduced_cation_count)}"
-            f"{anion_symbol}{_count_suffix(reduced_anion_count)}"
+        formula_key=_ionic_formula_key(
+            cation_symbol,
+            reduced_cation_count,
+            anion_symbol,
+            reduced_anion_count,
         ),
     )
 
@@ -299,6 +318,19 @@ def _single_symbol_in(composition: Composition, charge_table: dict[str, int]) ->
 def _count_suffix(count: int) -> str:
     """化学式里下标为 1 时省略不写。"""
     return "" if count == 1 else str(count)
+
+
+def _ionic_formula_key(
+    cation_symbol: str,
+    cation_count: int,
+    anion_symbol: str,
+    anion_count: int,
+) -> str:
+    """按“阳离子 + 阴离子”的顺序生成规范化化学式键。"""
+    return (
+        f"{cation_symbol}{_count_suffix(cation_count)}"
+        f"{anion_symbol}{_count_suffix(anion_count)}"
+    )
 
 
 def _predict_one_to_one(pair: IonicPair) -> PredictionResult:
@@ -471,12 +503,15 @@ def _fluorite_caveats(pair: IonicPair, prototype: str) -> tuple[Notice, ...]:
     """萤石型/反萤石型结果的附注：实验是否吻合、是否未收录、比值是否偏离、键的共价性。"""
     caveats: list[Notice] = []
     if KNOWN_IONIC_STRUCTURES.get(pair.formula_key) == prototype:
+        # 已收录实验结构：以实验为准，不再用半径比区间重复警告。
         caveats.append(Notice(CAVEAT_CONFIRMED_BY_EXPERIMENT))
     else:
         # 这个组成没有收录实验结构：即使半径比落在理想区间，也不能保证就是萤石型/反萤石型。
         caveats.append(Notice(CAVEAT_STOICHIOMETRY_EMPIRICAL))
-    if not RADIUS_RATIO_CUBIC_LOWER <= pair.radius_ratio <= RADIUS_RATIO_MAXIMUM:
-        caveats.append(Notice(CAVEAT_STOICHIOMETRY_OUTSIDE_BAND, {"ratio": pair.radius_ratio}))
+        if not RADIUS_RATIO_CUBIC_LOWER <= pair.radius_ratio <= RADIUS_RATIO_MAXIMUM:
+            caveats.append(
+                Notice(CAVEAT_STOICHIOMETRY_OUTSIDE_BAND, {"ratio": pair.radius_ratio})
+            )
 
     low_ionic_character = _low_ionic_character_notice(pair.electronegativity_difference)
     if low_ionic_character is not None:

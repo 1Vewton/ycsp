@@ -90,6 +90,9 @@ ERROR_FORMULA_UNBALANCED_PARENTHESES = "formula_unbalanced_parentheses"
 ERROR_FORMULA_ZERO_COUNT = "formula_zero_count"
 # 下标写成了 0（参数 formula）
 
+ERROR_SINGLE_ELEMENT_COUNT = "single_element_count"
+# 单质化学式带了非 1 的下标，如 Na2、C60（参数 formula）
+
 ERROR_FORMULA_CHARGE_UNBALANCED = "formula_charge_unbalanced"
 # 正负电荷加起来不为 0（参数 formula）
 

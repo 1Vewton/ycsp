@@ -8,10 +8,10 @@
 | --- | --- |
 | `test_composition.py` | 化学式解析：下标、括号、空格，以及各种写错时的 code |
 | `test_structure.py` | 元素 / 原子 / 晶胞的校验：非正棱长、夹角越界、坐标不是有限数 |
-| `test_prototypes.py` | 11 种结构原型的晶胞边长公式、原子个数与分数坐标范围 |
-| `test_prediction.py` | 课本经典例子（NaCl / CsCl / CaF₂ / Na₂O / ZnO / ZnS / MgF₂ / TiO₂ / 金刚石 / SiC / Cu / Fe / Mg）的结构型、晶胞边长与配位数；未收录 1:2 组合的实验附注；Fe₂O₃ / Na₂O₂ 等变价物质的可翻译错误 |
+| `test_prototypes.py` | 11 种结构原型的晶胞边长公式、原子个数与分数坐标范围，以及 HCP 实测 a/c |
+| `test_prediction.py` | 课本经典例子（NaCl / CsCl / CaF₂ / Na₂O / ZnO / ZnS / MgF₂ / TiO₂ / 金刚石 / SiC / Cu / Fe / Mg / Zn）的结构型、晶胞边长与配位数；HCP 实测晶胞；未收录 1:2 组合的实验附注；Fe₂O₃ / Na₂O₂ 等变价物质的可翻译错误，而 NaO 仍提示检查下标；C60 等单质下标被拒绝 |
 | `test_element_data.py` | 常数包数据的一致性：漏登记元素、金属缺半径、离子缺电负性 |
-| `test_constants.py` | 架构约束（常数包不得 import `app.domain` / `app.api`）与纤锌矿 / 金红石晶胞参数的一致性 |
+| `test_constants.py` | 架构约束（常数包不得 import `app.domain` / `app.api`）、纤锌矿 / 金红石晶胞参数的一致性，以及每种 HCP 金属都有实测参数 |
 | `test_serialization.py` | 应答字段名、展示精度（所有浮点都舍入到 3 位） |
 | `test_predict_api.py` | `POST /predict` 的应答契约：离子 / 金红石 / 金属三类结果，以及可翻译的 code |
 | `test_request_context.py` | 请求编号：沿用 / 生成 / 非法值替换，预测日志带上 request_id |

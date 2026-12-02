@@ -69,9 +69,9 @@ POST /predict
 | --- | --- | --- |
 | 离子晶体 | 一种金属阳离子 + 一种阴离子，且电荷守恒 | 1:1 用 Pauling 半径比规则（ZnO / ZnS 用实测六方纤锌矿晶胞）；1:2 / 2:1 用萤石型 / 反萤石型（MgF2 / TiO2 用实测金红石晶胞） |
 | 共价晶体 | C / Si / Ge 单质；两种非金属 1:1（如 SiC） | 金刚石型；SiC 用闪锌矿型 |
-| 金属晶体 | 只含一种金属元素 | 面心立方 / 体心立方 / 六方最密堆积（查实验数据表） |
+| 金属晶体 | 只含一种金属元素 | 面心立方 / 体心立方 / 六方最密堆积（查实验数据表）；HCP 的 Mg / Ti / Co / Zn 用实测 a、c |
 
-课本经典化合物采用实验晶胞：ZnO / ZnS 为六方纤锌矿型，MgF2 / TiO2 为金红石型；1:1 的 KCl 等仍用 `KNOWN_IONIC_STRUCTURES` 校正半径比规则。
+课本经典化合物采用实验晶胞：ZnO / ZnS 为六方纤锌矿型，MgF2 / TiO2 为金红石型；`KNOWN_IONIC_STRUCTURES` 中的化合物（包括 Na2O / K2O 反萤石型）校正半径比规则。
 
 配位数统一按阳离子（或金属原子）计：反萤石型中 Na⁺ 填四面体空隙，是 4 配位（O²⁻ 为 8 配位）。
 
@@ -88,14 +88,19 @@ POST /predict
   KCl 的比值约 0.76，规则判成 8 配位，实测却是 NaCl 型；因此课本经典化合物直接采用实验数据
   （`app/constants/structures.py` 的 `KNOWN_IONIC_STRUCTURES`），并用 `rule_experimental_override`、`rule_wurtzite_experimental` 或 `rule_rutile_experimental` 说明差异。
 - **金属的堆积方式不能只由成分推导**（同种金属在不同温度下结构可能不同），结构型取自实验数据，
-  界面必须注明（`caveat_metal_structure_experimental`）。
+  界面必须注明（`caveat_metal_structure_experimental`）。HCP 金属（Mg / Ti / Co / Zn）使用实测 a、c；
+  Zn 的实测 c/a 约为 1.856，不是理想值 1.633。
 - **ZnO / ZnS 使用实测六方纤锌矿晶胞**：两者都按六方纤锌矿型计算；ZnS 还有立方闪锌矿型，
   结果会带 `caveat_polymorph` 提醒这是多晶型之一。
-- **1:2 / 2:1 的结构型按离子个数比判定**（萤石型 / 反萤石型，如 CaF₂、Na₂O）；MgF₂、TiO₂ 实测为金红石型，
-  使用各自的实验晶胞。未收录实验结构的组合总会带 `caveat_stoichiometry_empirical`（结果是按个数比推断的）；
+- **1:2 / 2:1 的结构型按离子个数比判定**（萤石型 / 反萤石型，如 CaF₂、Na₂O、K₂O）；MgF₂、TiO₂ 实测为金红石型，
+  使用各自的实验晶胞。`KNOWN_IONIC_STRUCTURES` 里的课本化合物带 `caveat_confirmed_by_experiment`；
+  未收录实验结构的组合带 `caveat_stoichiometry_empirical`（结果是按个数比推断的）；
   半径比偏离理想区间时还会带 `caveat_stoichiometry_outside_band`，提示以实验为准。
-- **多价态 / 过氧化物 / 多硫化物不硬猜**：平台每种元素只收录一种简单离子价态。Fe₂O₃、Ti₂O₃、Na₂O₂、FeS₂ 等
-  本身可能合法、但价态未收录的式子返回 `valence_not_supported`，不会误报成“下标写错”的电荷不平衡。
+- **多价态 / 过氧化物 / 多硫化物不硬猜**：平台每种元素只收录一种简单离子价态。只有明确列在
+  `UNSUPPORTED_VALENCE_FORMULAS` 里的式子（如 Fe₂O₃、Ti₂O₃、Na₂O₂、FeS₂）返回 `valence_not_supported`；
+  像 `NaO` 这样的普通电荷不平衡仍返回 `formula_charge_unbalanced`，提示检查下标。
+- **单质化学式只接受一个原子**：`C`、`Si`、`Cu` 支持；`C2`、`C60`、`Na2` 返回 `single_element_count`，
+  不会静默当成对应的单质固体。
 - 只覆盖上面三种晶体类型；多元素（如 CaCO₃）、2:3 计量（如 Al₂O₃）、3 配位结构会返回
   `composition_not_supported` / `radius_ratio_too_small`，不会硬给一个结果。
 - 计算是纯算术、毫秒级完成，因此不需要进度条与取消入口。

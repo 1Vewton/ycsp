@@ -8,10 +8,10 @@ Run with `uv run pytest` from the `compute/` root; the command matches CI.
 | --- | --- |
 | `test_composition.py` | Formula parsing: subscripts, brackets, spaces, and the code returned for each malformed input |
 | `test_structure.py` | Element / atom / unit-cell validation: non-positive edges, out-of-range angles, non-finite coordinates |
-| `test_prototypes.py` | Edge-length formulas, atom counts, and fractional-coordinate ranges for the 11 structure prototypes |
-| `test_prediction.py` | Structure type, unit-cell edges, and coordination number for classic textbook examples (NaCl / CsCl / CaF₂ / Na₂O / ZnO / ZnS / MgF₂ / TiO₂ / diamond / SiC / Cu / Fe / Mg); uncertainty caveat for uncurated 1:2 pairs; translatable errors for valence cases such as Fe₂O₃ / Na₂O₂ |
+| `test_prototypes.py` | Edge-length formulas, atom counts, and fractional-coordinate ranges for the 11 structure prototypes, plus measured HCP a/c |
+| `test_prediction.py` | Structure type, unit-cell edges, and coordination number for classic textbook examples (NaCl / CsCl / CaF₂ / Na₂O / ZnO / ZnS / MgF₂ / TiO₂ / diamond / SiC / Cu / Fe / Mg / Zn); measured HCP cells; uncertainty caveats for uncurated 1:2 pairs; translatable errors for valence cases such as Fe₂O₃ / Na₂O₂, while NaO stays a charge-balance error; single-element subscripts such as C60 are rejected |
 | `test_element_data.py` | Consistency of constants data: unregistered elements, metals missing radii, ions missing electronegativity |
-| `test_constants.py` | Architecture constraint (no `app.domain` / `app.api` imports) and consistency of wurtzite / rutile cell parameters |
+| `test_constants.py` | Architecture constraint (no `app.domain` / `app.api` imports), consistency of wurtzite / rutile cell parameters, and measured HCP parameters for every HCP metal |
 | `test_serialization.py` | Response field names and display precision (all floats rounded to 3 decimals) |
 | `test_predict_api.py` | `POST /predict` response contract: ionic / rutile / metallic results, plus translatable codes |
 | `test_request_context.py` | Request IDs: reuse / generate / replace invalid values, and prediction logs carrying request_id |

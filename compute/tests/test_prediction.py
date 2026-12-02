@@ -14,11 +14,13 @@ from app.constants.codes import (
     CAVEAT_STOICHIOMETRY_OUTSIDE_BAND,
     ERROR_COMPOSITION_NOT_SUPPORTED,
     ERROR_FORMULA_CHARGE_UNBALANCED,
+    ERROR_SINGLE_ELEMENT_COUNT,
     ERROR_VALENCE_NOT_SUPPORTED,
     RULE_RADIUS_RATIO,
     RULE_RUTILE_EXPERIMENTAL,
     RULE_WURTZITE_EXPERIMENTAL,
 )
+from app.constants.elements import UNSUPPORTED_VALENCE_FORMULAS
 from app.domain.notice import DomainError
 from app.domain.prediction import (
     FAMILY_COVALENT,
@@ -109,8 +111,10 @@ def test_sodium_oxide_is_antifluorite():
         5.59, abs=CELL_EDGE_TOLERANCE_ANGSTROM
     )
     assert atoms_per_symbol(candidate) == {"Na": 8, "O": 4}
-    assert CAVEAT_STOICHIOMETRY_OUTSIDE_BAND in caveat_codes(candidate)
-    assert CAVEAT_STOICHIOMETRY_EMPIRICAL in caveat_codes(candidate)
+    # Na2O 是课本经典反萤石型，已收录实验结构，不再附加“推断/偏离”警告。
+    assert CAVEAT_CONFIRMED_BY_EXPERIMENT in caveat_codes(candidate)
+    assert CAVEAT_STOICHIOMETRY_OUTSIDE_BAND not in caveat_codes(candidate)
+    assert CAVEAT_STOICHIOMETRY_EMPIRICAL not in caveat_codes(candidate)
 
 
 def test_uncurated_one_to_two_composition_gets_empirical_caveat():
@@ -249,12 +253,25 @@ def test_magnesium_is_hexagonal_close_packed():
 
     assert candidate.prototype == PROTOTYPE_HEXAGONAL_CLOSE_PACKED
     assert candidate.cell.edge_a_angstrom == pytest.approx(
-        3.20, abs=CELL_EDGE_TOLERANCE_ANGSTROM
+        3.21, abs=CELL_EDGE_TOLERANCE_ANGSTROM
     )
     assert candidate.cell.edge_c_angstrom == pytest.approx(
-        5.23, abs=CELL_EDGE_TOLERANCE_ANGSTROM
+        5.21, abs=CELL_EDGE_TOLERANCE_ANGSTROM
     )
     assert candidate.cell.angle_gamma_degree == pytest.approx(120.0)
+
+
+def test_zinc_uses_the_measured_hexagonal_cell():
+    """Zn 的实测 c/a 约为 1.856，不应被画成理想 HCP 的 1.633。"""
+    candidate = only_candidate("Zn")
+
+    assert candidate.prototype == PROTOTYPE_HEXAGONAL_CLOSE_PACKED
+    assert candidate.cell.edge_a_angstrom == pytest.approx(
+        2.665, abs=CELL_EDGE_TOLERANCE_ANGSTROM
+    )
+    assert candidate.cell.edge_c_angstrom == pytest.approx(
+        4.947, abs=CELL_EDGE_TOLERANCE_ANGSTROM
+    )
 
 
 def test_fractional_coordinates_stay_inside_cell():
@@ -296,6 +313,9 @@ def test_unlisted_ionic_pair_falls_back_to_radius_ratio(monkeypatch):
         ("O", ERROR_COMPOSITION_NOT_SUPPORTED),
         ("Al2O3", ERROR_COMPOSITION_NOT_SUPPORTED),
         ("NaCl2", ERROR_FORMULA_CHARGE_UNBALANCED),
+        # NaO / MgS2 更像下标笔误，不能提示“价态未收录”。
+        ("NaO", ERROR_FORMULA_CHARGE_UNBALANCED),
+        ("MgS2", ERROR_FORMULA_CHARGE_UNBALANCED),
         ("Fe2O3", ERROR_VALENCE_NOT_SUPPORTED),
         ("Ti2O3", ERROR_VALENCE_NOT_SUPPORTED),
         ("Na2O2", ERROR_VALENCE_NOT_SUPPORTED),
@@ -307,3 +327,22 @@ def test_uncovered_composition_reports_translatable_code(formula: str, expected_
         predict_structure(formula)
 
     assert error_info.value.notice.code == expected_code
+
+
+@pytest.mark.parametrize("formula", sorted(UNSUPPORTED_VALENCE_FORMULAS))
+def test_unsupported_valence_formulas_are_recognized(formula: str):
+    """数据表里的每个变价式子都应给出“价态未收录”，而不是下标错误。"""
+    with pytest.raises(DomainError) as error_info:
+        predict_structure(formula)
+
+    assert error_info.value.notice.code == ERROR_VALENCE_NOT_SUPPORTED
+
+
+@pytest.mark.parametrize("formula", ["Na2", "Cu2", "C2", "C60"])
+def test_single_element_with_a_subscript_is_rejected(formula: str):
+    """单质只接受一个原子；不要静默忽略下标。"""
+    with pytest.raises(DomainError) as error_info:
+        predict_structure(formula)
+
+    assert error_info.value.notice.code == ERROR_SINGLE_ELEMENT_COUNT
+    assert error_info.value.notice.params["formula"] == formula
