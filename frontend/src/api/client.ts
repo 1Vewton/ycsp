@@ -3,6 +3,9 @@
 
 import { createRequestId, REQUEST_ID_HEADER } from './requestId'
 
+// 单次 API 请求的上限；后端 compute 有自己的超时，这里兜住网络半开/代理卡住。
+const REQUEST_TIMEOUT_MS = 15_000
+
 /** 一条可翻译的问题：code 决定说哪句话，params 是要填进句子的值。 */
 export interface ApiProblem {
   code: string
@@ -59,35 +62,49 @@ export async function requestApi<T extends object>(
   const startedAt = Date.now()
   console.debug(`[ycsp] request start request_id=${requestId} method=${method} path=${url}`)
 
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   let response: Response
   try {
-    response = await fetch(url, { ...init, headers })
+    response = await fetch(url, { ...init, headers, signal: controller.signal })
   } catch (error) {
+    clearTimeout(timeoutId)
+    const timedOut = controller.signal.aborted
     console.error(
       `[ycsp] request failed request_id=${requestId} method=${method} path=${url}`,
       error,
     )
-    throw new ApiError({ code: 'request_failed' }, requestId)
-  }
-
-  // 后端会回写编号；如果代理把它丢了，就用前端自己生成的那个。
-  const responseRequestId = response.headers?.get(REQUEST_ID_HEADER) ?? requestId
-  const envelope = await readEnvelope<T>(response, responseRequestId)
-  console.debug(
-    `[ycsp] request done request_id=${responseRequestId} method=${method} path=${url}` +
-      ` status=${response.status} duration_ms=${Date.now() - startedAt}`,
-  )
-
-  if (!response.ok || envelope.status !== 'ok') {
     throw new ApiError(
-      {
-        code: envelope.code ?? 'request_failed',
-        params: envelope.params,
-      },
-      responseRequestId,
+      { code: timedOut ? 'request_timeout' : 'request_failed' },
+      requestId,
     )
   }
-  return envelope
+
+  try {
+    // 后端会回写编号；如果代理把它丢了，就用前端自己生成的那个。
+    const responseRequestId = response.headers?.get(REQUEST_ID_HEADER) ?? requestId
+    const envelope = await readEnvelope<T>(response, responseRequestId)
+    if (controller.signal.aborted) {
+      throw new ApiError({ code: 'request_timeout' }, responseRequestId)
+    }
+    console.debug(
+      `[ycsp] request done request_id=${responseRequestId} method=${method} path=${url}` +
+        ` status=${response.status} duration_ms=${Date.now() - startedAt}`,
+    )
+
+    if (!response.ok || envelope.status !== 'ok') {
+      throw new ApiError(
+        {
+          code: envelope.code ?? 'request_failed',
+          params: envelope.params,
+        },
+        responseRequestId,
+      )
+    }
+    return envelope
+  } finally {
+    clearTimeout(timeoutId)
+  }
 }
 
 // 应答不是 JSON 时（例如代理返回了一页 HTML），也给出可翻译的错误，

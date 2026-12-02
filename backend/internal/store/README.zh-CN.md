@@ -27,7 +27,7 @@ postgres / mysql 没有默认值：连接串含地址与账号，猜错只会更
 - **连接池**：SQLite 固定 1 个打开 / 1 个空闲连接（它只允许一个写入者）；Postgres / MySQL 默认 20 个打开、10 个空闲、30 分钟上限。可用 `YCSP_DB_MAX_OPEN_CONNS` / `YCSP_DB_MAX_IDLE_CONNS` / `YCSP_DB_CONN_MAX_LIFETIME_SECONDS` 覆盖。
 - **SQLite 的外键检查默认是关的**：`Open` 会自动给连接串补 `_pragma=foreign_keys(1)`，
   否则 `ON DELETE CASCADE` / `SET NULL` 都不生效（有测试守着）。Postgres 原生强制外键。
-- **迁移**：开发/测试启动时自动建表（`YCSP_DB_AUTO_MIGRATE=true`）；生产默认 `false`，启动前用 `EnsureSchema` 校验三张表都在，缺表会直接失败并提示先跑 `go run . -migrate-only`。
+- **迁移**：开发/测试启动时自动建表（`YCSP_DB_AUTO_MIGRATE=true`）；生产默认 `false`，启动前用 `EnsureSchema` 校验三张表及关键列都在，缺表/缺列会直接失败并提示先跑 `go run . -migrate-only`。
 
 ## 约定
 

@@ -155,6 +155,48 @@ func TestCreateStoresAPendingTask(t *testing.T) {
 	}
 }
 
+func TestCreateStoresAccessTokenHashOnlyForAnonymousTasks(t *testing.T) {
+	database := openTestDatabase(t)
+	service := tasks.New(database, stubPredictor{})
+
+	anonymous, err := service.Create(context.Background(), "NaCl", nil)
+	if err != nil {
+		t.Fatalf("Create anonymous: %v", err)
+	}
+	if anonymous.AccessToken == "" {
+		t.Fatal("anonymous task has no plain access token")
+	}
+	if anonymous.AccessTokenHash == "" {
+		t.Fatal("anonymous task has no stored access token hash")
+	}
+	if !tasks.AccessTokenMatches(anonymous.AccessToken, anonymous.AccessTokenHash) {
+		t.Error("anonymous access token does not match its hash")
+	}
+	if tasks.AccessTokenMatches("wrong-token", anonymous.AccessTokenHash) {
+		t.Error("a wrong access token must not match")
+	}
+
+	var storedAnonymous store.PredictionTask
+	if err := database.First(&storedAnonymous, anonymous.ID).Error; err != nil {
+		t.Fatalf("load anonymous task: %v", err)
+	}
+	if storedAnonymous.AccessTokenHash != anonymous.AccessTokenHash {
+		t.Errorf("stored hash = %q, want %q", storedAnonymous.AccessTokenHash, anonymous.AccessTokenHash)
+	}
+
+	user := store.User{DisplayName: "小明"}
+	if err := database.Create(&user).Error; err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	owned, err := service.Create(context.Background(), "KCl", &user.ID)
+	if err != nil {
+		t.Fatalf("Create owned: %v", err)
+	}
+	if owned.AccessToken != "" || owned.AccessTokenHash != "" {
+		t.Errorf("signed-in task must not get an anonymous token: %+v", owned)
+	}
+}
+
 func TestCreateStoresRequestTraceID(t *testing.T) {
 	database := openTestDatabase(t)
 	service := tasks.New(database, stubPredictor{})
@@ -370,8 +412,8 @@ func TestResultIsNotReadyWhilePending(t *testing.T) {
 
 func TestStartRequeuesTasksLeftRunning(t *testing.T) {
 	database := openTestDatabase(t)
-	startedAt := time.Now().UTC().Add(-time.Minute)
-	// 模拟上次进程在计算中途退出：状态停在 running。
+	startedAt := time.Now().UTC().Add(-3 * time.Minute)
+	// 模拟上次进程在计算中途退出：状态停在 running 超过回收阈值。
 	task := store.PredictionTask{
 		Formula:   "NaCl",
 		Status:    store.TaskStatusRunning,

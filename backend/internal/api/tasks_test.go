@@ -96,12 +96,39 @@ func performRequest(
 ) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
 
+	return performRequestWithHeaders(t, router, method, path, body, nil)
+}
+
+// performRequestWithTaskToken 模拟匿名任务结果页：查询/取消时带创建返回的令牌。
+func performRequestWithTaskToken(
+	t *testing.T, router http.Handler, method string, path string, body string, token string,
+) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+
+	return performRequestWithHeaders(t, router, method, path, body, map[string]string{
+		tasks.AccessTokenHeader: token,
+	})
+}
+
+func performRequestWithHeaders(
+	t *testing.T,
+	router http.Handler,
+	method string,
+	path string,
+	body string,
+	headers map[string]string,
+) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+
 	var request *http.Request
 	if body == "" {
 		request = httptest.NewRequest(method, path, nil)
 	} else {
 		request = httptest.NewRequest(method, path, strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
+	}
+	for name, value := range headers {
+		request.Header.Set(name, value)
 	}
 
 	recorder := httptest.NewRecorder()
@@ -112,6 +139,15 @@ func performRequest(
 		t.Fatalf("response is not JSON: %v (body=%q)", err, recorder.Body.String())
 	}
 	return recorder, payload
+}
+
+func taskAccessTokenFrom(payload map[string]any) string {
+	task := taskFrom(payload)
+	if task == nil {
+		return ""
+	}
+	token, _ := task["access_token"].(string)
+	return token
 }
 
 func taskFrom(payload map[string]any) map[string]any {
@@ -146,6 +182,9 @@ func TestCreateTaskReturnsAPendingTask(t *testing.T) {
 	}
 	if _, hasError := task["error"]; hasError {
 		t.Errorf("pending task should not carry an error: %v", task["error"])
+	}
+	if token := taskAccessTokenFrom(payload); token == "" {
+		t.Error("anonymous create response must include an access token")
 	}
 }
 
@@ -214,9 +253,10 @@ func TestResultIsNotReadyWhilePending(t *testing.T) {
 	router := newTaskRouter(t, successPredictor(), false)
 	_, created := performRequest(t, router, http.MethodPost, "/api/tasks", `{"formula":"NaCl"}`)
 	taskID := int(taskFrom(created)["id"].(float64))
+	token := taskAccessTokenFrom(created)
 
-	recorder, payload := performRequest(
-		t, router, http.MethodGet, fmt.Sprintf("/api/tasks/%d/result", taskID), "",
+	recorder, payload := performRequestWithTaskToken(
+		t, router, http.MethodGet, fmt.Sprintf("/api/tasks/%d/result", taskID), "", token,
 	)
 
 	if recorder.Code != http.StatusConflict {
@@ -236,11 +276,14 @@ func TestCreatePollAndFetchTheResult(t *testing.T) {
 
 	_, created := performRequest(t, router, http.MethodPost, "/api/tasks", `{"formula":"NaCl"}`)
 	taskID := int(taskFrom(created)["id"].(float64))
+	token := taskAccessTokenFrom(created)
 
 	deadline := time.Now().Add(3 * time.Second)
 	status := ""
 	for time.Now().Before(deadline) {
-		_, payload := performRequest(t, router, http.MethodGet, fmt.Sprintf("/api/tasks/%d", taskID), "")
+		_, payload := performRequestWithTaskToken(
+			t, router, http.MethodGet, fmt.Sprintf("/api/tasks/%d", taskID), "", token,
+		)
 		status, _ = taskFrom(payload)["status"].(string)
 		if status == store.TaskStatusSucceeded {
 			break
@@ -251,8 +294,8 @@ func TestCreatePollAndFetchTheResult(t *testing.T) {
 		t.Fatalf("task did not succeed in time, last status = %q", status)
 	}
 
-	recorder, payload := performRequest(
-		t, router, http.MethodGet, fmt.Sprintf("/api/tasks/%d/result", taskID), "",
+	recorder, payload := performRequestWithTaskToken(
+		t, router, http.MethodGet, fmt.Sprintf("/api/tasks/%d/result", taskID), "", token,
 	)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
@@ -282,9 +325,12 @@ func TestCancelPendingTaskAndRejectTheSecondAttempt(t *testing.T) {
 	router := newTaskRouter(t, successPredictor(), false)
 	_, created := performRequest(t, router, http.MethodPost, "/api/tasks", `{"formula":"NaCl"}`)
 	taskID := int(taskFrom(created)["id"].(float64))
+	token := taskAccessTokenFrom(created)
 	path := fmt.Sprintf("/api/tasks/%d/cancel", taskID)
 
-	recorder, payload := performRequest(t, router, http.MethodPost, path, "")
+	recorder, payload := performRequestWithTaskToken(
+		t, router, http.MethodPost, path, "", token,
+	)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
 	}
@@ -295,7 +341,9 @@ func TestCancelPendingTaskAndRejectTheSecondAttempt(t *testing.T) {
 		t.Errorf("status = %v, want cancelled", taskFrom(payload)["status"])
 	}
 
-	conflictRecorder, conflictPayload := performRequest(t, router, http.MethodPost, path, "")
+	conflictRecorder, conflictPayload := performRequestWithTaskToken(
+		t, router, http.MethodPost, path, "", token,
+	)
 	if conflictRecorder.Code != http.StatusConflict {
 		t.Fatalf("second cancel status = %d, want %d", conflictRecorder.Code, http.StatusConflict)
 	}
@@ -311,13 +359,10 @@ func TestCancelPendingTaskAndRejectTheSecondAttempt(t *testing.T) {
 func TestCreateTaskStoresRequestID(t *testing.T) {
 	router, database := newTaskRouterWithDatabase(t, successPredictor(), false)
 
-	request := httptest.NewRequest(
-		http.MethodPost, "/api/tasks", strings.NewReader(`{"formula":"NaCl"}`),
+	recorder, payload := performRequestWithHeaders(
+		t, router, http.MethodPost, "/api/tasks", `{"formula":"NaCl"}`,
+		map[string]string{"X-Request-ID": "web-test-789"},
 	)
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-Request-ID", "web-test-789")
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, request)
 
 	if recorder.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusCreated)
@@ -332,6 +377,170 @@ func TestCreateTaskStoresRequestID(t *testing.T) {
 	}
 	if stored.TraceID != "web-test-789" {
 		t.Errorf("stored trace_id = %q, want web-test-789", stored.TraceID)
+	}
+	if stored.AccessTokenHash == "" {
+		t.Error("anonymous task must store an access token hash")
+	}
+	if token := taskAccessTokenFrom(payload); !tasks.AccessTokenMatches(token, stored.AccessTokenHash) {
+		t.Error("returned access token does not match the stored hash")
+	}
+}
+
+func TestAnonymousTaskReadRequiresItsAccessToken(t *testing.T) {
+	router := newTaskRouter(t, successPredictor(), true)
+
+	_, created := performRequest(t, router, http.MethodPost, "/api/tasks", `{"formula":"NaCl"}`)
+	taskID := int(taskFrom(created)["id"].(float64))
+	token := taskAccessTokenFrom(created)
+	if token == "" {
+		t.Fatal("anonymous create response has no access token")
+	}
+
+	// 没有令牌时，按“任务不存在”处理，不能让编号枚举者看到任务内容。
+	recorder, payload := performRequest(
+		t, router, http.MethodGet, fmt.Sprintf("/api/tasks/%d", taskID), "",
+	)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("read without token status = %d, want %d", recorder.Code, http.StatusNotFound)
+	}
+	if payload["code"] != codes.TaskNotFound {
+		t.Errorf("read without token code = %v, want %q", payload["code"], codes.TaskNotFound)
+	}
+
+	wrongTokenRecorder, wrongTokenPayload := performRequestWithTaskToken(
+		t, router, http.MethodGet, fmt.Sprintf("/api/tasks/%d", taskID), "", "wrong-token",
+	)
+	if wrongTokenRecorder.Code != http.StatusNotFound {
+		t.Fatalf(
+			"read with a wrong token status = %d, want %d",
+			wrongTokenRecorder.Code, http.StatusNotFound,
+		)
+	}
+	if wrongTokenPayload["code"] != codes.TaskNotFound {
+		t.Errorf(
+			"read with a wrong token code = %v, want %q",
+			wrongTokenPayload["code"], codes.TaskNotFound,
+		)
+	}
+
+	// 有令牌时可以正常轮询，直到任务完成。
+	deadline := time.Now().Add(3 * time.Second)
+	status := ""
+	for time.Now().Before(deadline) {
+		_, statusPayload := performRequestWithTaskToken(
+			t, router, http.MethodGet, fmt.Sprintf("/api/tasks/%d", taskID), "", token,
+		)
+		status, _ = taskFrom(statusPayload)["status"].(string)
+		if status == store.TaskStatusSucceeded {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if status != store.TaskStatusSucceeded {
+		t.Fatalf("task did not succeed in time, last status = %q", status)
+	}
+
+	// 读取任务时不能把令牌再回报一次：令牌只在创建响应里出现。
+	_, statusPayload := performRequestWithTaskToken(
+		t, router, http.MethodGet, fmt.Sprintf("/api/tasks/%d", taskID), "", token,
+	)
+	if _, leaked := taskFrom(statusPayload)["access_token"]; leaked {
+		t.Error("reading a task must not return access_token again")
+	}
+
+	// 结果接口同样需要令牌。
+	resultPath := fmt.Sprintf("/api/tasks/%d/result", taskID)
+	noTokenRecorder, _ := performRequest(t, router, http.MethodGet, resultPath, "")
+	if noTokenRecorder.Code != http.StatusNotFound {
+		t.Fatalf(
+			"result without token status = %d, want %d",
+			noTokenRecorder.Code, http.StatusNotFound,
+		)
+	}
+	withTokenRecorder, _ := performRequestWithTaskToken(
+		t, router, http.MethodGet, resultPath, "", token,
+	)
+	if withTokenRecorder.Code != http.StatusOK {
+		t.Fatalf("result with token status = %d, want %d", withTokenRecorder.Code, http.StatusOK)
+	}
+}
+
+func TestAnonymousTaskCancelRequiresItsAccessToken(t *testing.T) {
+	router, _ := newTaskRouterWithDatabase(t, successPredictor(), false)
+
+	_, created := performRequest(t, router, http.MethodPost, "/api/tasks", `{"formula":"NaCl"}`)
+	taskID := int(taskFrom(created)["id"].(float64))
+	token := taskAccessTokenFrom(created)
+	path := fmt.Sprintf("/api/tasks/%d/cancel", taskID)
+
+	noTokenRecorder, noTokenPayload := performRequest(
+		t, router, http.MethodPost, path, "",
+	)
+	if noTokenRecorder.Code != http.StatusNotFound {
+		t.Fatalf(
+			"cancel without token status = %d, want %d",
+			noTokenRecorder.Code, http.StatusNotFound,
+		)
+	}
+	if noTokenPayload["code"] != codes.TaskNotFound {
+		t.Errorf("cancel without token code = %v, want %q", noTokenPayload["code"], codes.TaskNotFound)
+	}
+
+	withTokenRecorder, withTokenPayload := performRequestWithTaskToken(
+		t, router, http.MethodPost, path, "", token,
+	)
+	if withTokenRecorder.Code != http.StatusOK {
+		t.Fatalf("cancel with token status = %d, want %d", withTokenRecorder.Code, http.StatusOK)
+	}
+	if withTokenPayload["code"] != codes.TaskCancelled {
+		t.Errorf("cancel with token code = %v, want %q", withTokenPayload["code"], codes.TaskCancelled)
+	}
+}
+
+func TestSignedInTaskRequiresItsOwner(t *testing.T) {
+	router, _ := newAuthedTaskRouter(t)
+	aliceCookie := registerUser(t, router, "小明")
+	bobCookie := registerUser(t, router, "小红")
+
+	_, created := performAuthRequest(
+		t, router, http.MethodPost, "/api/tasks", `{"formula":"NaCl"}`, aliceCookie,
+	)
+	taskID := uint(created["task"].(map[string]any)["id"].(float64))
+	if token := taskAccessTokenFrom(created); token != "" {
+		t.Error("signed-in task must not return an anonymous access token")
+	}
+	path := fmt.Sprintf("/api/tasks/%d", taskID)
+
+	// 创建者本人可以读。
+	ownerRecorder, _ := performAuthRequest(
+		t, router, http.MethodGet, path, "", aliceCookie,
+	)
+	if ownerRecorder.Code != http.StatusOK {
+		t.Fatalf("owner read status = %d, want %d", ownerRecorder.Code, http.StatusOK)
+	}
+
+	// 其他登录用户和未登录访客都按任务不存在处理。
+	otherRecorder, otherPayload := performAuthRequest(
+		t, router, http.MethodGet, path, "", bobCookie,
+	)
+	if otherRecorder.Code != http.StatusNotFound {
+		t.Fatalf("other user read status = %d, want %d", otherRecorder.Code, http.StatusNotFound)
+	}
+	if otherPayload["code"] != codes.TaskNotFound {
+		t.Errorf("other user read code = %v, want %q", otherPayload["code"], codes.TaskNotFound)
+	}
+
+	anonymousRecorder, anonymousPayload := performRequest(
+		t, router, http.MethodGet, path, "",
+	)
+	if anonymousRecorder.Code != http.StatusNotFound {
+		t.Fatalf(
+			"anonymous read status = %d, want %d",
+			anonymousRecorder.Code, http.StatusNotFound,
+		)
+	}
+	if anonymousPayload["code"] != codes.TaskNotFound {
+		t.Errorf("anonymous read code = %v, want %q", anonymousPayload["code"], codes.TaskNotFound)
 	}
 }
 

@@ -3,22 +3,24 @@
 
 export const enMessages = {
   // Backend status codes
-  backend_healthy: 'The data layer is running normally.',
+  backend_healthy: 'The background service is running normally.',
   compute_healthy: 'The background services are running, so you can start predicting.',
   compute_unreachable:
-    'The background computing service is not responding ({url}). Please tell your teacher.',
+    'The background computing service is not responding. Please tell your teacher.',
   compute_timeout:
     'This calculation is taking too long, probably because many people are using the platform. Please try again later; if it keeps happening, tell your teacher.',
   compute_bad_status:
-    'The background computing service returned an unexpected status ({status_code}). Please tell your teacher.',
+    'The background computing service returned an unexpected result. Please tell your teacher.',
   compute_read_failed:
     'Failed to read the response from the background computing service. Please try again or tell your teacher.',
   compute_invalid_json:
     'The response from the background computing service could not be read. Please tell your teacher.',
   unknown_code:
-    'The backend returned a message we cannot explain yet (code {code}). Please refresh the page; if it keeps happening, tell your teacher.',
+    'The backend returned a message we cannot explain yet. Please refresh the page; if it keeps happening, tell your teacher.',
   request_failed:
     'Cannot reach the background services. Please refresh the page; if it keeps failing, tell your teacher.',
+  request_timeout:
+    'The request took too long. Please check the connection and try again.',
   // Prediction result: reasoning (rule)
   prediction_ready: 'The predicted structure is ready.',
   rule_radius_ratio:
@@ -30,9 +32,9 @@ export const enMessages = {
   rule_rutile_experimental:
     'With a 1:2 ion ratio the usual prediction is the fluorite type ({rule_coordination_number}-coordination). At radius ratio {ratio} the measured structure is the rutile type, where each cation touches {coordination_number} anions, so the experimental structure is used here.',
   rule_fluorite_stoichiometry:
-    'The cation to anion ratio is {cation_count}:{anion_count} and the radius ratio {ratio} falls in the 8-coordination range: the large ions form a face-centered cubic array (one at every corner and at the centre of every face), and the small ions fill the tetrahedral holes between four large ions. This is the fluorite type.',
+    'The cation to anion ratio is {cation_count}:{anion_count}: the fewer cations form a face-centered cubic array (one at every corner and at the centre of every face), and the more numerous anions fill the tetrahedral holes between them. The radius ratio {ratio} is only a reference; ideally the cation is 8-coordinate (0.732 to 1). This is the fluorite type.',
   rule_antifluorite_stoichiometry:
-    'The anion to cation ratio is {anion_count}:{cation_count}; the structure is the same as fluorite with the roles of the two ions swapped (antifluorite type).',
+    'The anion to cation ratio is {anion_count}:{cation_count}: the fewer anions form a face-centered cubic array, and the more numerous cations fill the tetrahedral holes, so each cation touches 4 anions. The ion roles are the reverse of fluorite, hence the antifluorite type.',
   rule_diamond_covalent:
     'This is a covalent crystal of one element: every atom shares electron pairs with 4 neighbours, forming the diamond structure.',
   rule_zinc_blende_covalent:
@@ -52,7 +54,9 @@ export const enMessages = {
   caveat_metal_structure_experimental:
     'The packing of a metal cannot be derived from its composition alone; this structure type comes from experimental data.',
   caveat_stoichiometry_outside_band:
-    'By ion count this formula should form the fluorite type, but the radius ratio {ratio} lies outside the ideal 8-coordination range (0.732 to 1); the real structure may differ, so trust the measured structure.',
+    'By ion count this formula is usually predicted as fluorite (1:2) or antifluorite (2:1); however, the radius ratio {ratio} lies outside the ideal range, so the real structure may differ. Trust the measured structure.',
+  caveat_stoichiometry_empirical:
+    'This composition is not in the experimental structure table; the result is inferred from the ion ratio, and the real crystal may use a different structure. Trust the measured structure.',
   // Prediction result: error messages
   formula_empty: 'Please enter a chemical formula first, for example NaCl, CaF2 or C.',
   formula_invalid_character:
@@ -61,6 +65,8 @@ export const enMessages = {
   formula_zero_count: 'The formula {formula} contains a 0 subscript; every element count is at least 1.',
   formula_charge_unbalanced:
     'The positive and negative charges in {formula} do not cancel out. Please check the subscripts.',
+  valence_not_supported:
+    'The formula {formula} may be chemically valid, but it uses an oxidation state this platform does not cover yet (for example Fe³⁺ or peroxide O₂²⁻). Try a common substance or ask your teacher.',
   element_not_supported: 'The element {symbol} is not available yet. Try a common element instead.',
   element_data_missing:
     'There is not enough data for {symbol} yet, so its structure cannot be predicted.',
@@ -69,6 +75,9 @@ export const enMessages = {
   radius_ratio_too_small:
     'The radius ratio {ratio} is too small and would need 3-fold coordination, which is not covered yet.',
   request_invalid_body: 'The request was not well formed. Please refresh the page and try again.',
+  request_body_too_large:
+    'This request is too large. Please shorten the text and try again.',
+  endpoint_not_found: 'That page or service was not found. Please go back and try again.',
   internal_error:
     'The background service hit an unexpected error. Please try again later; if it keeps failing, tell your teacher.',
   // Task endpoints
@@ -215,7 +224,7 @@ export const enMessages = {
   explain_prototype_label: 'Structure type',
   explain_coordination_label: 'Coordination number',
   explain_coordination_note:
-    'Coordination number: how many nearest neighbours an atom or ion has.',
+    'Coordination number: how many nearest opposite ions (or atoms) surround a cation (or metal atom). In the antifluorite type this counts the cation, so Na⁺ is 4-coordinate.',
   explain_cell_title: 'How big is the unit cell',
   explain_edge_title: 'Edge lengths',
   explain_angle_title: 'Angles between the edges',

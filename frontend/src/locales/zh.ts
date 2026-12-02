@@ -4,17 +4,18 @@ import type { MessageKey } from './en'
 
 export const zhMessages = {
   // 后端状态码
-  backend_healthy: '数据管理层运行正常。',
+  backend_healthy: '后台服务运行正常。',
   compute_healthy: '后台服务正常，可以开始预测了。',
-  compute_unreachable: '后台计算服务没有响应（{url}），请告诉老师。',
+  compute_unreachable: '后台计算服务没有响应，请告诉老师。',
   compute_timeout:
     '这次计算等得太久了，可能现在使用的人比较多。请稍后再试；如果一直这样，请告诉老师。',
-  compute_bad_status: '后台计算服务返回了异常状态 {status_code}，请告诉老师。',
+  compute_bad_status: '后台计算服务返回了异常结果，请告诉老师。',
   compute_read_failed: '读取后台计算服务的应答时出错，请稍后重试或告诉老师。',
   compute_invalid_json: '后台计算服务的应答看不懂，请告诉老师。',
   unknown_code:
-    '平台返回了一条暂时看不懂的信息（代码 {code}），请刷新页面重试；如果一直出现，请告诉老师。',
+    '平台返回了一条暂时看不懂的信息，请刷新页面重试；如果一直出现，请告诉老师。',
   request_failed: '暂时连不上后台服务，请刷新页面重试；如果一直不行，请告诉老师。',
+  request_timeout: '这次请求等得太久了，请检查网络后重试。',
   // 预测结果：结构依据（rule）
   prediction_ready: '已生成预测结果。',
   rule_radius_ratio:
@@ -26,9 +27,9 @@ export const zhMessages = {
   rule_rutile_experimental:
     '按 1:2 的离子个数比，通常会推成萤石型（{rule_coordination_number} 配位）；但半径比 {ratio} 下实验测得的是金红石型，每个阳离子周围有 {coordination_number} 个阴离子，所以这里采用实验结构。',
   rule_fluorite_stoichiometry:
-    '阳离子与阴离子的个数比是 {cation_count}:{anion_count}，半径比 {ratio} 落在 8 配位区间：大离子按面心立方排列（立方体的顶点和每个面的中心各放一个），小离子填进它们围出的四面体空隙（四个大离子之间的空位），这就是萤石型。',
+    '阳离子与阴离子的个数比是 {cation_count}:{anion_count}：个数少的阳离子按面心立方排列（立方体的顶点和每个面的中心各放一个），个数多的阴离子填满它们围出的四面体空隙。半径比 {ratio} 只作参考；理想情况下阳离子为 8 配位（0.732~1）。这就是萤石型。',
   rule_antifluorite_stoichiometry:
-    '阴离子与阳离子的个数比是 {anion_count}:{cation_count}，结构与萤石型相同，只是阴阳离子位置对调，称反萤石型。',
+    '阴离子与阳离子的个数比是 {anion_count}:{cation_count}：个数少的阴离子按面心立方排列，个数多的阳离子填满它们围出的四面体空隙，每个阳离子周围有 4 个阴离子。阴阳离子位置与萤石型相反，称反萤石型。',
   rule_diamond_covalent: '这是单质共价晶体：每个原子与 4 个相邻原子共用电子对，形成金刚石型结构。',
   rule_zinc_blende_covalent:
     '两种元素的电负性（原子拉电子的能力）只差 {electronegativity_difference}，以共价键结合，按闪锌矿（立方 ZnS）型交替排列。',
@@ -43,7 +44,9 @@ export const zhMessages = {
     '两种元素的电负性（原子拉电子的能力）只差 {difference}（小于 {threshold}），键的共价性比较明显，这类晶体介于离子晶体和共价晶体之间。',
   caveat_metal_structure_experimental: '金属的堆积方式不能只由成分推出，这里的结构型来自实验数据。',
   caveat_stoichiometry_outside_band:
-    '按离子个数比，这个式子应形成萤石型；但半径比 {ratio} 不在理想的 8 配位区间（0.732~1），实际结构可能不同，请以实验测定为准。',
+    '按离子个数比，这个式子通常推成萤石型（1:2）或反萤石型（2:1）；但半径比 {ratio} 偏离理想区间，实际结构可能不同，请以实验测定为准。',
+  caveat_stoichiometry_empirical:
+    '这个组成没有收录实验结构，结果是按离子个数比推断的；实际晶体可能采用别的结构，请以实验测定为准。',
   // 预测结果：错误提示
   formula_empty: '请先输入化学式，例如 NaCl、CaF2 或 C。',
   formula_invalid_character:
@@ -51,12 +54,16 @@ export const zhMessages = {
   formula_unbalanced_parentheses: '化学式 {formula} 的括号没有配对，请检查左右括号。',
   formula_zero_count: '化学式 {formula} 里有下标 0，元素个数至少是 1。',
   formula_charge_unbalanced: '化学式 {formula} 的正负电荷加起来不是 0，请检查下标。',
+  valence_not_supported:
+    '化学式 {formula} 本身可能没问题，但它含有平台暂未收录的价态（例如 Fe³⁺ 或过氧根 O₂²⁻）。可以换一种常见物质试试，或请老师帮助。',
   element_not_supported: '还没有收录元素 {symbol}，可以换一种常见元素试试。',
   element_data_missing: '元素 {symbol} 的数据还不全，暂时算不出它的结构。',
   composition_not_supported:
     '暂时还不能处理 {formula} 这类物质。目前支持：离子晶体（如 NaCl、CsCl、CaF2）、共价晶体（C、Si、Ge、SiC）、金属（如 Cu、Fe、Mg）。',
   radius_ratio_too_small: '半径比 {ratio} 太小，需要 3 配位的结构，本平台暂不覆盖。',
   request_invalid_body: '请求格式不正确，请刷新页面后重试。',
+  request_body_too_large: '这次提交的内容太长了，请精简后重试。',
+  endpoint_not_found: '找不到这个页面或服务，请返回后重试。',
   internal_error: '后台服务出现了意外错误，请稍后再试；如果一直失败，请告诉老师。',
   // 任务接口
   task_created: '任务已创建，正在排队计算。',
@@ -191,7 +198,7 @@ export const zhMessages = {
   explain_family_label: '晶体类型',
   explain_prototype_label: '结构类型',
   explain_coordination_label: '配位数',
-  explain_coordination_note: '配位数：一个原子（或离子）周围最近邻的原子（或离子）个数。',
+  explain_coordination_note: '配位数：一个阳离子（或金属原子）周围最近邻的相反离子（或原子）个数。反萤石型按阳离子计，Na⁺ 是 4 配位。',
   explain_cell_title: '晶胞有多大',
   explain_edge_title: '三条棱的长度',
   explain_angle_title: '三个夹角',

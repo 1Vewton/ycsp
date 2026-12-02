@@ -67,6 +67,7 @@ Copy-Item .env.example .env
 | 错误文案 | 前端只拿语言无关的 `code` + `params`，用 `tCode()` 从 `src/locales/` 取当前语言的句子；后端不返回中文或英文 |
 | 会话 | 登录 Cookie 由后端以 `HttpOnly` 下发，前端不读也不存；同源请求由浏览器自动携带 |
 | 任务流程 | `POST /api/tasks` 立即返回 `pending` → 每秒轮询 `GET /api/tasks/:id` → 成功后取 `/result`；只有排队中的任务可取消 |
+| 匿名任务访问 | 创建响应里的 `task.access_token` 放进结果页 hash 的 `?token=...`，后续请求用 `X-Task-Token` 头带回；登录任务不带令牌，由后端按账号归属校验；令牌只返回一次，读取任务不会再次返回 |
 | 追踪 | 每次请求带 `X-Request-ID`，失败时 `ApiError.requestId` 保留同一个编号 |
 | 内容安全 | 不把后端技术细节直接显示给学生；未知 code 显示 `unknown_code`，细节只进控制台 |
 

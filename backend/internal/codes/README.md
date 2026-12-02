@@ -12,7 +12,7 @@ the frontend translates the copy into the current language (see the root README 
 | Forwarding failure | `compute_unreachable`, `compute_timeout`, `compute_bad_status` | The data processing layer did not respond, did not answer in time, or returned an invalid response |
 | Task errors | `task_not_found`, `task_not_ready`, `task_cancel_conflict` | Task ID not found / result not ready / state does not allow cancellation |
 | Input errors | `task_formula_empty`, `task_formula_too_long` | The formula is empty or too long |
-| General | `request_invalid_body`, `internal_error` | Invalid request body, unexpected exception |
+| General | `request_invalid_body`, `request_body_too_large`, `endpoint_not_found`, `internal_error` | Invalid request body, body over 8 KiB, unknown route/method, unexpected exception |
 
 Conventions:
 

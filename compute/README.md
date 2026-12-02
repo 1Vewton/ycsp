@@ -14,6 +14,9 @@ Predicts crystal structures from chemical composition and exposes them over HTTP
 Implementation: [app/api/README.md](./app/api/README.md). Responses use the envelope `{ service, status, code, params? }`:
 success also carries `prediction`; errors carry only language-neutral `code` and `params`, and the frontend translates the copy (see the root README "Languages").
 
+Request bodies are limited to **16 KiB**; larger requests receive `413` with `request_body_too_large`.
+Unknown routes and disallowed methods also return the same envelope with `endpoint_not_found` (404/405).
+
 ### Prediction request and response
 
 The request needs only a formula, for example `NaCl`, `CaF2`, `C`, `Cu` (bracketed forms such as `Ca(OH)2` are also accepted):
@@ -69,6 +72,8 @@ It first classifies the crystal type from the composition, then applies textbook
 
 Textbook compounds with measured cells use experimental data: ZnO / ZnS are wurtzite, MgF2 / TiO2 are rutile, and the 1:1 compounds in `KNOWN_IONIC_STRUCTURES` override the radius-ratio rule.
 
+Coordination numbers are reported for the cation (or metal atom): in antifluorite, Na⁺ fills tetrahedral holes and is 4-coordinate (O²⁻ is 8-coordinate).
+
 Radius-ratio boundaries (dimensionless): below 0.225 needs 3-coordination; 0.225–0.414 is 4-coordination; 0.414–0.732 is 6-coordination; above 0.732 is 8-coordination. Unit-cell edges come from the hard-sphere contact model, e.g. NaCl touches along the edge with a = 2(r₊+r₋) = 5.66 Å (textbook: 5.64 Å).
 
 Element data, structure prototype data, and these thresholds all live in `app/constants/`; `app/domain/` contains only types and rules.
@@ -81,7 +86,8 @@ This stage uses only the standard library `math`; NumPy will be introduced when 
   KCl has a ratio of about 0.76, so the rule predicts 8-coordination, but the measured structure is NaCl type. Classic textbook compounds therefore use experimental data (`KNOWN_IONIC_STRUCTURES` in `app/constants/structures.py`) and explain the difference with `rule_experimental_override`, `rule_wurtzite_experimental`, or `rule_rutile_experimental`.
 - **Metal packing cannot be derived from composition alone** (the same metal may have different structures at different temperatures); structure types come from experimental data, and the UI must say so (`caveat_metal_structure_experimental`).
 - **Wurtzite is covered for ZnO / ZnS with measured cells**: both use the hexagonal wurtzite type. ZnS also has a cubic zinc blende form, so its result carries `caveat_polymorph`.
-- **1:2 / 2:1 structure types are chosen by ion count ratio** (fluorite / antifluorite, e.g. CaF₂, Na₂O); MgF₂ and TiO₂ are measured rutile types and use their measured cells. Other 1:2 pairs still use fluorite, and when the radius ratio is outside the 8-coordination band the result carries `caveat_stoichiometry_outside_band` and tells students to trust experiment.
+- **1:2 / 2:1 structure types are chosen by ion count ratio** (fluorite / antifluorite, e.g. CaF₂, Na₂O); MgF₂ and TiO₂ are measured rutile types and use their measured cells. Compositions without an experimental structure entry always get `caveat_stoichiometry_empirical` (the result is inferred from the ion ratio); when the radius ratio also falls outside the ideal range, `caveat_stoichiometry_outside_band` is added and tells students to trust experiment.
+- **Multiple oxidation states / peroxides / polysulfides are not guessed**: the platform stores one simple ionic valence per element. Formulas that may be valid but use an uncovered valence, such as Fe₂O₃, Ti₂O₃, Na₂O₂ and FeS₂, return `valence_not_supported` instead of the misleading charge-unbalanced "check the subscripts" error.
 - Only the three crystal types above are covered; multi-element formulas (e.g. CaCO₃), 2:3 stoichiometry (e.g. Al₂O₃), and 3-coordination structures return
   `composition_not_supported` / `radius_ratio_too_small` instead of guessing a result.
 - The computation is pure arithmetic and finishes in milliseconds, so no progress bar or cancel control is needed.

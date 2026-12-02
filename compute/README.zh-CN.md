@@ -14,6 +14,9 @@
 实现见 [app/api/README.zh-CN.md](./app/api/README.zh-CN.md)。应答统一为 `{ service, status, code, params? }`：
 成功时另有 `prediction`；出错时只给语言无关的 `code` 与 `params`，文案由前端翻译（见根 README「多语言」）。
 
+请求体上限为 **16 KiB**；超过时返回 `413` 与 `request_body_too_large`。
+未知路径与不允许的方法同样返回统一信封 `endpoint_not_found`（404/405）。
+
 ### 预测请求与应答
 
 请求只需一个化学式，例如 `NaCl`、`CaF2`、`C`、`Cu`（也接受 `Ca(OH)2` 这类带括号的写法）：
@@ -70,6 +73,8 @@ POST /predict
 
 课本经典化合物采用实验晶胞：ZnO / ZnS 为六方纤锌矿型，MgF2 / TiO2 为金红石型；1:1 的 KCl 等仍用 `KNOWN_IONIC_STRUCTURES` 校正半径比规则。
 
+配位数统一按阳离子（或金属原子）计：反萤石型中 Na⁺ 填四面体空隙，是 4 配位（O²⁻ 为 8 配位）。
+
 半径比规则的分界（无量纲）：小于 0.225 需 3 配位、0.225~0.414 为 4 配位、0.414~0.732 为 6 配位、
 大于 0.732 为 8 配位。晶胞边长由硬球相切模型算出，例如 NaCl 沿棱相切 a = 2(r₊+r₋) = 5.66 Å（课本 5.64 Å）。
 
@@ -87,8 +92,10 @@ POST /predict
 - **ZnO / ZnS 使用实测六方纤锌矿晶胞**：两者都按六方纤锌矿型计算；ZnS 还有立方闪锌矿型，
   结果会带 `caveat_polymorph` 提醒这是多晶型之一。
 - **1:2 / 2:1 的结构型按离子个数比判定**（萤石型 / 反萤石型，如 CaF₂、Na₂O）；MgF₂、TiO₂ 实测为金红石型，
-  使用各自的实验晶胞。其他 1:2 组合仍按萤石型；半径比偏离 8 配位区间时结果会带
-  `caveat_stoichiometry_outside_band` 附注，提示以实验为准。
+  使用各自的实验晶胞。未收录实验结构的组合总会带 `caveat_stoichiometry_empirical`（结果是按个数比推断的）；
+  半径比偏离理想区间时还会带 `caveat_stoichiometry_outside_band`，提示以实验为准。
+- **多价态 / 过氧化物 / 多硫化物不硬猜**：平台每种元素只收录一种简单离子价态。Fe₂O₃、Ti₂O₃、Na₂O₂、FeS₂ 等
+  本身可能合法、但价态未收录的式子返回 `valence_not_supported`，不会误报成“下标写错”的电荷不平衡。
 - 只覆盖上面三种晶体类型；多元素（如 CaCO₃）、2:3 计量（如 Al₂O₃）、3 配位结构会返回
   `composition_not_supported` / `radius_ratio_too_small`，不会硬给一个结果。
 - 计算是纯算术、毫秒级完成，因此不需要进度条与取消入口。

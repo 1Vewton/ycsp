@@ -139,14 +139,67 @@ func Migrate(database *gorm.DB) error {
 	return nil
 }
 
-// EnsureSchema 检查三张表是否都已存在。
-// 生产默认关闭自动迁移，启动前用它挡住“忘了跑 -migrate-only”的部署。
+// EnsureSchema 检查三张表及关键列是否都已存在。
+// 生产默认关闭自动迁移，启动前用它挡住“忘了跑 -migrate-only”的部署；
+// 只检查表名不够：新版本新增列时，表虽然存在，查询仍会在第一次请求时失败。
 func EnsureSchema(database *gorm.DB) error {
-	for _, table := range []string{"users", "prediction_tasks", "structure_results"} {
-		if !database.Migrator().HasTable(table) {
+	requirements := []struct {
+		table   string
+		model   any
+		columns []string
+	}{
+		{
+			table: "users",
+			model: &User{},
+			columns: []string{
+				"id", "display_name", "password_hash",
+				"security_question", "security_answer_hash", "created_at",
+			},
+		},
+		{
+			table: "prediction_tasks",
+			model: &PredictionTask{},
+			columns: []string{
+				"id", "user_id", "formula", "trace_id", "access_token_hash",
+				"status", "error_code", "error_params", "created_at",
+				"started_at", "finished_at", "duration_ms",
+			},
+		},
+		{
+			table: "structure_results",
+			model: &StructureResult{},
+			columns: []string{
+				"id", "task_id", "family", "prototype", "coordination_number",
+				"edge_a_angstrom", "edge_b_angstrom", "edge_c_angstrom",
+				"angle_alpha_degree", "angle_beta_degree", "angle_gamma_degree",
+				"atoms", "rule", "caveats", "created_at",
+			},
+		},
+	}
+
+	for _, requirement := range requirements {
+		if !database.Migrator().HasTable(requirement.model) {
 			return fmt.Errorf(
-				"db: table %q is missing; run `go run . -migrate-only` first", table,
+				"db: table %q is missing; run `go run . -migrate-only` first",
+				requirement.table,
 			)
+		}
+
+		columnTypes, err := database.Migrator().ColumnTypes(requirement.model)
+		if err != nil {
+			return fmt.Errorf("db: inspect table %q: %w", requirement.table, err)
+		}
+		available := make(map[string]struct{}, len(columnTypes))
+		for _, columnType := range columnTypes {
+			available[columnType.Name()] = struct{}{}
+		}
+		for _, column := range requirement.columns {
+			if _, exists := available[column]; !exists {
+				return fmt.Errorf(
+					"db: table %q is missing column %q; run `go run . -migrate-only` first",
+					requirement.table, column,
+				)
+			}
 		}
 	}
 	return nil

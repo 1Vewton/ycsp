@@ -125,6 +125,26 @@ func TestEnsureSchemaReportsMissingTables(t *testing.T) {
 	}
 }
 
+func TestEnsureSchemaReportsMissingColumns(t *testing.T) {
+	database := openMigratedDatabase(t)
+
+	// SQLite 不能在仍有索引引用该列时直接删除列，先去掉 GORM 自动创建的索引。
+	if err := database.Exec(
+		"DROP INDEX IF EXISTS idx_prediction_tasks_access_token_hash",
+	).Error; err != nil {
+		t.Skipf("this database cannot drop the token index in the test: %v", err)
+	}
+	if err := database.Exec(
+		"ALTER TABLE prediction_tasks DROP COLUMN access_token_hash",
+	).Error; err != nil {
+		t.Skipf("this database cannot drop a column in the test: %v", err)
+	}
+
+	if err := store.EnsureSchema(database); err == nil {
+		t.Fatal("expected an error for a table without access_token_hash")
+	}
+}
+
 func TestTaskLoadsWithItsUserAndResult(t *testing.T) {
 	database := openMigratedDatabase(t)
 	task, result := createTaskWithResult(t, database)

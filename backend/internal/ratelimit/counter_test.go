@@ -90,6 +90,33 @@ func TestCountersReset(t *testing.T) {
 	}
 }
 
+func TestRedisCounterRepairsAMissingWindow(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	counter := ratelimit.NewRedisCounter(client)
+	ctx := context.Background()
+
+	// 模拟旧数据：计数已存在，但键没有 TTL。
+	if err := client.Set(ctx, "legacy", "5", 0).Err(); err != nil {
+		t.Fatalf("seed key: %v", err)
+	}
+
+	count, remaining, err := counter.Increment(ctx, "legacy", time.Minute)
+	if err != nil {
+		t.Fatalf("Increment: %v", err)
+	}
+	if count != 6 {
+		t.Errorf("count = %d, want 6", count)
+	}
+	if remaining <= 0 {
+		t.Errorf("remaining = %v, want a positive repaired window", remaining)
+	}
+	if ttl := server.TTL("legacy"); ttl <= 0 {
+		t.Errorf("redis TTL = %v, want a positive value", ttl)
+	}
+}
+
 func TestRedisCounterStartsANewWindowAfterExpiry(t *testing.T) {
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})

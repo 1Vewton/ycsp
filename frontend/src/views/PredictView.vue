@@ -56,7 +56,14 @@ async function startPrediction(): Promise<void> {
   submitFailure.value = null
   try {
     const task = await createTask(formula.value.trim())
-    await router.push({ name: 'result', params: { taskId: String(task.id) } })
+    // 匿名任务把一次性令牌放进结果页地址；刷新后仍能读回自己的任务。
+    // 登录任务没有令牌，后端按会话里的 user_id 校验。
+    const query = task.access_token === undefined ? {} : { token: task.access_token }
+    await router.push({
+      name: 'result',
+      params: { taskId: String(task.id) },
+      query,
+    })
   } catch (error) {
     submitFailure.value = problemFromError(error)
   } finally {

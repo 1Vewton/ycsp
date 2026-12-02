@@ -20,9 +20,10 @@ Configuration: [`../vitest.config.ts`](../vitest.config.ts).
 | `formulaValidation.test.ts` | Syntax validation: empty input, length, invalid characters and positions, bracket pairing, zero subscript |
 | `structureScene.test.ts` | 3D geometry: cubic / hexagonal cell vectors, fractional → Cartesian, bond selection (ionic / covalent / metallic), degenerate cell rejection |
 | `structureExplanation.test.ts` | Unit-cell shape detection (cubic / tetragonal / hexagonal / general) and edge/angle formatting |
-| `locales.test.ts` | Default Chinese, language persistence and switching, placeholder replacement, fallback for unknown codes |
-| `apiTasks.test.ts` | Task API wrappers: request shape, error envelope → `ApiError`, non-JSON and offline, history paging |
+| `locales.test.ts` | Default Chinese, language persistence and switching, placeholder replacement, fallback for unknown codes, and no internal URL/status/code in student-facing copy |
+| `apiTasks.test.ts` | Task API wrappers: request shape, anonymous token header, error envelope → `ApiError`, non-JSON and offline, history paging |
 | `apiAuth.test.ts` | Account API: register / sign in / sign out / current account, password change, security question, reset, null when signed out, password rules preserved |
+| `PredictView.test.ts` | Predict page: creates a task then navigates to the result page; anonymous tasks put `access_token` into `?token=`, signed-in tasks omit it |
 | `requestId.test.ts` | Request IDs: `web-` prefix, length limit, unique per call, consistent header name |
 | `session.test.ts` | Site-wide sign-in state: concurrent merge, restore, sign in / register / sign out, password change and reset, sign-out failure keeps the account |
 | `LoginView.test.ts` | Login and registration form: mode switch, validation, per-rule password hints, optional security question, forgot-password link, in-site redirect, signed-in panel |
@@ -32,7 +33,7 @@ Configuration: [`../vitest.config.ts`](../vitest.config.ts).
 | `App.test.ts` | Header sign-in state: sign-in entry, display name and sign-out, sign-out failure message |
 | `FormulaInput.test.ts` | Input component's three feedback levels, v-model, and accessibility attributes |
 | `structureExplanationComponent.test.ts` | Result explanation component: rule / caveats from the backend, caveat hiding rule |
-| `ResultView.test.ts` | Result page state machine: polling, failure, timeout copy, cancel, retry, structure result failing separately; includes the Chinese copy for the Python `formula_charge_unbalanced` code |
+| `ResultView.test.ts` | Result page state machine: polling, failure, timeout copy, cancel, retry, structure result failing separately, anonymous token forwarding, and dropping a late response from the previous task; includes the Chinese copy for the Python `formula_charge_unbalanced` code |
 
 `fixtures.ts` holds shared samples (NaCl structure and task snapshot); it is not a test file.
 

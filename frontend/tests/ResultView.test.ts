@@ -14,7 +14,7 @@ vi.mock('../src/api/tasks', async (importOriginal) => {
   }
 })
 
-import { ApiError, cancelTask, fetchTask, fetchTaskResult } from '../src/api/tasks'
+import { ApiError, cancelTask, fetchTask, fetchTaskResult, type TaskSnapshot } from '../src/api/tasks'
 import { t, tCode } from '../src/locales'
 import ResultView from '../src/views/ResultView.vue'
 import { rockSaltResult, taskSnapshot } from './fixtures'
@@ -37,7 +37,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-async function mountResultView(taskId = '7') {
+async function mountResultViewWithRouter(taskId = '7', token = '') {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -46,7 +46,8 @@ async function mountResultView(taskId = '7') {
       { path: '/result/:taskId', component: ResultView },
     ],
   })
-  await router.push(`/result/${taskId}`)
+  const path = token === '' ? `/result/${taskId}` : `/result/${taskId}?token=${encodeURIComponent(token)}`
+  await router.push(path)
   await router.isReady()
 
   const wrapper = mount(ResultView, {
@@ -57,6 +58,11 @@ async function mountResultView(taskId = '7') {
     },
   })
   await settle()
+  return { wrapper, router }
+}
+
+async function mountResultView(taskId = '7', token = '') {
+  const { wrapper } = await mountResultViewWithRouter(taskId, token)
   return wrapper
 }
 
@@ -77,7 +83,7 @@ describe('ResultView', () => {
 
     expect(wrapper.text()).toContain(t('task_status_pending'))
     expect(wrapper.find('.cancel-button').exists()).toBe(true)
-    expect(fetchTaskMock).toHaveBeenCalledWith(7)
+    expect(fetchTaskMock).toHaveBeenCalledWith(7, '')
 
     await vi.advanceTimersByTimeAsync(1000)
     expect(wrapper.text()).toContain(t('task_status_running'))
@@ -85,13 +91,24 @@ describe('ResultView', () => {
 
     await vi.advanceTimersByTimeAsync(1000)
     expect(wrapper.text()).toContain(t('task_status_succeeded'))
-    expect(fetchTaskResultMock).toHaveBeenCalledWith(7)
+    expect(fetchTaskResultMock).toHaveBeenCalledWith(7, '')
     expect(wrapper.text()).toContain(t('result_duration_seconds', { seconds: '0.15' }))
     expect(wrapper.find('structure-viewer-stub').exists()).toBe(true)
 
     // 已结束的任务不再轮询。
     await vi.advanceTimersByTimeAsync(5000)
     expect(fetchTaskMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('结果页把地址里的匿名令牌传给任务接口', async () => {
+    fetchTaskMock.mockResolvedValueOnce(taskSnapshot('succeeded'))
+    fetchTaskResultMock.mockResolvedValue(rockSaltResult)
+
+    const wrapper = await mountResultView('7', 'anonymous-token')
+
+    expect(fetchTaskMock).toHaveBeenCalledWith(7, 'anonymous-token')
+    expect(fetchTaskResultMock).toHaveBeenCalledWith(7, 'anonymous-token')
+    expect(wrapper.text()).toContain(t('task_status_succeeded'))
   })
 
   it('失败时显示可翻译的原因，并隐藏三步进度', async () => {
@@ -182,7 +199,7 @@ describe('ResultView', () => {
     await wrapper.find('.cancel-button').trigger('click')
     await settle()
 
-    expect(cancelTaskMock).toHaveBeenCalledWith(7)
+    expect(cancelTaskMock).toHaveBeenCalledWith(7, '')
     expect(wrapper.text()).toContain(t('task_status_cancelled'))
 
     await vi.advanceTimersByTimeAsync(3000)
@@ -213,5 +230,31 @@ describe('ResultView', () => {
 
     expect(fetchTaskResultMock).toHaveBeenCalledTimes(2)
     expect(wrapper.find('structure-viewer-stub').exists()).toBe(true)
+  })
+
+  it('切换任务后丢弃旧任务晚到的响应', async () => {
+    let resolveOldTask!: (value: TaskSnapshot) => void
+    fetchTaskMock.mockImplementationOnce(
+      () =>
+        new Promise<TaskSnapshot>((resolve) => {
+          resolveOldTask = resolve
+        }),
+    )
+    fetchTaskMock.mockResolvedValueOnce(
+      taskSnapshot('pending', { id: 8, formula: 'CaF2' }),
+    )
+
+    const { wrapper, router } = await mountResultViewWithRouter('7')
+    await router.push('/result/8')
+    await settle()
+
+    expect(wrapper.text()).toContain('CaF2')
+
+    // 旧任务的响应现在才回来；它不能把页面改回任务 7。
+    resolveOldTask(taskSnapshot('succeeded', { id: 7, formula: 'NaCl' }))
+    await settle()
+
+    expect(wrapper.text()).toContain('CaF2')
+    expect(wrapper.text()).not.toContain('NaCl')
   })
 })

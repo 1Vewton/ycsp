@@ -14,6 +14,12 @@ CODE_PREDICTION_READY = "prediction_ready"
 CODE_REQUEST_INVALID_BODY = "request_invalid_body"
 # 请求体不符合约定（框架层校验失败）
 
+CODE_REQUEST_BODY_TOO_LARGE = "request_body_too_large"
+# 请求体超过服务允许的大小（参数 max_bytes）
+
+CODE_ENDPOINT_NOT_FOUND = "endpoint_not_found"
+# 未知路径或不允许的 HTTP 方法
+
 CODE_INTERNAL_ERROR = "internal_error"
 # 未预期的服务端异常（完整堆栈只写日志）
 
@@ -66,7 +72,10 @@ CAVEAT_METAL_STRUCTURE_EXPERIMENTAL = "caveat_metal_structure_experimental"
 # 金属的堆积方式不能只由成分推导，结构型来自实验数据
 
 CAVEAT_STOICHIOMETRY_OUTSIDE_BAND = "caveat_stoichiometry_outside_band"
-# 萤石型的结构型按离子个数比判定，但半径比不在 8 配位区间（参数 ratio）
+# 萤石型/反萤石型按离子个数比推断，但半径比不在理想区间（参数 ratio）
+
+CAVEAT_STOICHIOMETRY_EMPIRICAL = "caveat_stoichiometry_empirical"
+# 这个组成没有收录实验结构，按离子个数比推断的结果可能不同
 
 # —— 错误：输入或数据无法处理 ——
 ERROR_FORMULA_EMPTY = "formula_empty"
@@ -83,6 +92,9 @@ ERROR_FORMULA_ZERO_COUNT = "formula_zero_count"
 
 ERROR_FORMULA_CHARGE_UNBALANCED = "formula_charge_unbalanced"
 # 正负电荷加起来不为 0（参数 formula）
+
+ERROR_VALENCE_NOT_SUPPORTED = "valence_not_supported"
+# 化学式可能合法，但含有平台暂未收录的价态（参数 formula）
 
 ERROR_ELEMENT_NOT_SUPPORTED = "element_not_supported"
 # 未收录该元素（参数 symbol、position）

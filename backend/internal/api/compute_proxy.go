@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -29,7 +30,7 @@ func newComputeProxy(baseURL string) *computeProxy {
 
 // handlePingCompute 请求数据处理层的 /health，用于验证“前端 → 数据管理 → 数据处理”是否通畅。
 func (proxy *computeProxy) handlePingCompute(context *gin.Context) {
-	targetURL := proxy.baseURL + "/health"
+	targetURL := strings.TrimRight(proxy.baseURL, "/") + "/health"
 
 	request, err := http.NewRequestWithContext(
 		context.Request.Context(), http.MethodGet, targetURL, nil,

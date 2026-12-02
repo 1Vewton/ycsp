@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 
 import { faArrowRight } from '@fortawesome/free-solid-svg-icons/faArrowRight'
@@ -21,6 +21,8 @@ const offset = ref(0)
 const isLoading = ref(false)
 const hasLoaded = ref(false)
 const failure = ref<ApiProblem | null>(null)
+// 用户切换或离开页面时递增：旧账号的请求晚到也不能写进新列表。
+let historyGeneration = 0
 
 const hasMore = computed(() => items.value.length < total.value)
 
@@ -32,6 +34,9 @@ onMounted(() => {
 watch(
   signedInUser,
   (user) => {
+    historyGeneration += 1
+    // 旧账号的请求可能还在飞：允许新账号马上发第一页，不被 isLoading 挡住。
+    isLoading.value = false
     if (user) {
       void loadPage(0)
       return
@@ -45,22 +50,41 @@ watch(
   { immediate: true },
 )
 
+onBeforeUnmount(() => {
+  historyGeneration += 1
+})
+
 async function loadPage(nextOffset: number): Promise<void> {
   if (isLoading.value) {
     return
   }
+  const generation = historyGeneration
+  const requestedUserId = signedInUser.value?.id ?? null
   isLoading.value = true
   failure.value = null
   try {
     const page = await fetchTaskHistory(PAGE_SIZE, nextOffset)
+    if (
+      generation !== historyGeneration ||
+      (signedInUser.value?.id ?? null) !== requestedUserId
+    ) {
+      return
+    }
     items.value = nextOffset === 0 ? page.tasks : [...items.value, ...page.tasks]
     total.value = page.total
     offset.value = page.offset + page.tasks.length
     hasLoaded.value = true
   } catch (error) {
-    failure.value = problemFromError(error)
+    if (
+      generation === historyGeneration &&
+      (signedInUser.value?.id ?? null) === requestedUserId
+    ) {
+      failure.value = problemFromError(error)
+    }
   } finally {
-    isLoading.value = false
+    if (generation === historyGeneration) {
+      isLoading.value = false
+    }
   }
 }
 

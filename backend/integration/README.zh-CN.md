@@ -7,9 +7,10 @@
 
 ## 检查什么
 
-- `POST /api/tasks` 把 `NaCl2`、`Xx2`、`H2O` 真正发给 Python 的 `/predict`。
-- 任务最终 `failed`，错误码分别是 `formula_charge_unbalanced`、`element_not_supported`、`composition_not_supported`。
+- `POST /api/tasks` 把 `NaCl2`、`Xx2`、`H2O`、`Fe2O3` 真正发给 Python 的 `/predict`。
+- 任务最终 `failed`，错误码分别是 `formula_charge_unbalanced`、`element_not_supported`、`composition_not_supported`、`valence_not_supported`。
 - 失败信息保留上游的 `params`（formula / symbol / position）。
+- 任务是匿名的，轮询时把创建响应里的 `access_token` 放进 `X-Task-Token`，顺带验证任务访问校验。
 - `frontend/src/locales/zh.ts` 有这个 key 和对应的中文句子；`en.ts` 有这个 key。
 - 结果页把这个 code 渲染成中文提示，由 `frontend/tests/ResultView.test.ts` 覆盖。
 

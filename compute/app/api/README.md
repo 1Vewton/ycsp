@@ -8,6 +8,7 @@ HTTP endpoints called by the data management layer.
 | --- | --- |
 | `health.py` | `GET /health` route |
 | `predict.py` | `POST /predict` route: wraps the domain prediction result in the unified response |
+| `body_limit.py` | Rejects request bodies over 16 KiB with a unified `413 request_body_too_large` |
 | `request_context.py` | Request IDs: reuse/generate `X-Request-ID`, write it back to the response header, log requests with the ID |
 | `serialization.py` | Result to dictionary: unit-cell parameters, atom coordinates, floats rounded for display |
 | `display.py` | Display precision (how many decimal places) and rounding functions |

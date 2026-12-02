@@ -77,7 +77,7 @@ func (guard *Guard) wait(ctx context.Context, key string, limit int) (time.Durat
 		return 0, err
 	}
 	if count >= limit {
-		return remaining, nil
+		return positiveWait(remaining, guard.policy.Window), nil
 	}
 	return 0, nil
 }
@@ -88,13 +88,25 @@ func (guard *Guard) record(ctx context.Context, key string, limit int) (time.Dur
 		return 0, err
 	}
 	if count >= limit {
-		return remaining, nil
+		return positiveWait(remaining, guard.policy.Window), nil
 	}
 	return 0, nil
 }
 
+// positiveWait 保证“已被限制”时返回正数等待时间。
+// Redis 键若因异常没有 TTL，Counter 会返回 0；此时按完整窗口处理，
+// 不能把 0 当成“未限制”，否则限流会 fail-open。
+func positiveWait(remaining time.Duration, window time.Duration) time.Duration {
+	if remaining > 0 {
+		return remaining
+	}
+	return window
+}
+
 func accountKey(account string) string {
-	return accountKeyPrefix + strings.ToLower(strings.TrimSpace(account))
+	// 登录查询区分大小写；这里也保留原始大小写。否则 Alice 和 alice 两个账号
+	// 会共用同一个失败计数，一个人可以故意失败把另一个账号锁住。
+	return accountKeyPrefix + strings.TrimSpace(account)
 }
 
 func addressKey(address string) string {

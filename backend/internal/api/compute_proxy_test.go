@@ -28,7 +28,8 @@ func TestPingComputeForwardsUpstreamHealth(t *testing.T) {
 		))
 	})
 
-	router := api.NewRouter(api.Options{ComputeBaseURL: server.URL})
+	// 尾斜杠常见于手工配置；不能拼成 //health。
+	router := api.NewRouter(api.Options{ComputeBaseURL: server.URL + "/"})
 	recorder, payload := performGET(t, router, "/api/ping-compute")
 
 	if recorder.Code != http.StatusOK {

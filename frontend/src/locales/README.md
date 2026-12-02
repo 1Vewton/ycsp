@@ -24,7 +24,7 @@ setLocale('en')                        // switch and remember the choice
 ## Rules
 
 - New copy must be added to both `en.ts` and `zh.ts`: `zh.ts` keys are checked against `en.ts`, so missing, misspelled, or extra keys fail `npm run type-check`.
-- Codes returned by the backend / data processing layer use `tCode()`: unknown codes show `unknown_code` (with the original code), so internal identifiers such as `task_future_code` are never shown to students; `t()` is still for the interface's own copy.
+- Codes returned by the backend / data processing layer use `tCode()`: unknown codes show `unknown_code` without the original identifier, so internal identifiers such as `task_future_code` are never shown to students; the code goes to `console.warn` instead. `t()` is still for the interface's own copy.
 - Lookup order is "current language → English → raw tag"; the third case also triggers `console.warn`, so missing translations are never hidden.
 - Numbers that belong in a sentence use `{name}` placeholders passed as `t()`'s second argument; do not concatenate strings manually.
 - `中文` / `English` are the languages' own names and do not change with the interface language, so they live in `LOCALE_NAMES` in `index.ts`, not in the language packs.

@@ -23,6 +23,8 @@ export interface TaskSnapshot {
   finished_at: string | null
   duration_ms: number | null
   error?: TaskProblem
+  /** 匿名任务创建时返回的一次性访问令牌；读取任务时不会再次返回。 */
+  access_token?: string
 }
 
 /** 结构结果里的一个原子：元素符号 + 分数坐标（相对棱长的比例，无量纲）。 */
@@ -54,12 +56,15 @@ export interface StructureResult {
 
 const TASKS_PATH = '/api/tasks'
 
+/** 匿名任务令牌的请求头名；后端只存哈希，明文只在创建响应里返回一次。 */
+export const TASK_ACCESS_TOKEN_HEADER = 'X-Task-Token'
+
 interface TaskEnvelope {
   task?: TaskSnapshot
   result?: StructureResult
 }
 
-/** 创建预测任务；成功时返回刚建好的任务（状态为 pending）。 */
+/** 创建预测任务；成功时返回刚建好的任务（状态为 pending）。匿名任务另带 `access_token`，结果页需要保留并随请求带回。 */
 export function createTask(formula: string): Promise<TaskSnapshot> {
   return requestTask(TASKS_PATH, {
     method: 'POST',
@@ -68,19 +73,36 @@ export function createTask(formula: string): Promise<TaskSnapshot> {
   })
 }
 
-/** 查询任务状态。 */
-export function fetchTask(taskId: number): Promise<TaskSnapshot> {
-  return requestTask(`${TASKS_PATH}/${taskId}`, { method: 'GET' })
+/** 查询任务状态；匿名任务必须带创建时返回的令牌。 */
+export function fetchTask(taskId: number, accessToken = ''): Promise<TaskSnapshot> {
+  return requestTask(`${TASKS_PATH}/${taskId}`, {
+    method: 'GET',
+    headers: accessHeaders(accessToken),
+  })
 }
 
 /** 取消排队中的任务；已经开始或结束的任务会以 task_cancel_conflict 失败。 */
-export function cancelTask(taskId: number): Promise<TaskSnapshot> {
-  return requestTask(`${TASKS_PATH}/${taskId}/cancel`, { method: 'POST' })
+export function cancelTask(taskId: number, accessToken = ''): Promise<TaskSnapshot> {
+  return requestTask(`${TASKS_PATH}/${taskId}/cancel`, {
+    method: 'POST',
+    headers: accessHeaders(accessToken),
+  })
 }
 
 /** 取任务的结构结果；任务还没算完时后端返回 409（task_not_ready）。 */
-export function fetchTaskResult(taskId: number): Promise<StructureResult> {
-  return requestResult(`${TASKS_PATH}/${taskId}/result`, { method: 'GET' })
+export function fetchTaskResult(
+  taskId: number,
+  accessToken = '',
+): Promise<StructureResult> {
+  return requestResult(`${TASKS_PATH}/${taskId}/result`, {
+    method: 'GET',
+    headers: accessHeaders(accessToken),
+  })
+}
+
+// 只有令牌存在时才加请求头；登录任务按会话归属校验，不需要这个头。
+function accessHeaders(accessToken: string): Record<string, string> {
+  return accessToken === '' ? {} : { [TASK_ACCESS_TOKEN_HEADER]: accessToken }
 }
 
 async function requestTask(url: string, init: RequestInit): Promise<TaskSnapshot> {

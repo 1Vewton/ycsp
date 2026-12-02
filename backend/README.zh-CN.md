@@ -27,9 +27,22 @@
 应答统一为 `{ service, status, code, params? }`，成功时另有 `compute` / `task` / `result` / `user`。
 `code` 是语言无关的状态码（见 `internal/codes/codes.go`），面向用户的文案由前端按当前语言翻译。
 
+JSON 请求体上限为 **8 KiB**；超过时返回 `413` 与 `request_body_too_large`。
+未知路径与不允许的方法也使用统一信封（`endpoint_not_found`，404/405），不再返回 Gin 的纯文本默认页。
+HTTP 服务器同时设置了读请求头、读、写与空闲超时，避免慢连接长期占用连接。
+
 任务流程（异步）：`POST /api/tasks` 落库为 `pending` 并返回 → 后台 worker 调数据处理层 →
 前端轮询 `GET /api/tasks/:id` 直到 `succeeded` / `failed` → 再取 `/result`。
 详细规则见 [`internal/tasks/README.zh-CN.md`](./internal/tasks/README.zh-CN.md)。
+
+任务访问控制：
+- **登录任务**：只有创建任务的账号可以查询状态、取结果和取消；其他账号与未登录访客统一收到 `404 task_not_found`。
+- **匿名任务**：创建响应额外带 `task.access_token`（只在创建时返回一次，数据库只存 SHA-256 哈希）。
+  结果页把它放在地址 hash 的 `?token=...` 里，并在 `X-Task-Token` 请求头中带回；状态、结果、取消都要求匹配。
+- 读取任务不会再次返回令牌；未授权统一按“任务不存在”处理，避免用自增编号探测别人的任务。
+- 匿名结果链接里的 `?token=...` 就是访问凭证，请不要把链接发给无关的人；登录任务不在链接里放令牌。
+- 升级说明：`prediction_tasks` 新增 `access_token_hash` 列，生产部署前先跑 `go run . -migrate-only`；
+  旧的无令牌匿名任务将无法再通过接口读取（登录任务按 `user_id` 不受影响）。
 
 ## 账号与会话
 
@@ -42,7 +55,10 @@
 - **登录失败限流**：同一昵称 15 分钟内失败 5 次、同一地址失败 20 次即锁定 15 分钟，
   期间返回 `429 too_many_attempts`（带 `retry_after_seconds` / `retry_after_minutes` 与标准 `Retry-After` 头）；
   登录成功只清昵称计数。规则见 [`internal/ratelimit/README.zh-CN.md`](./internal/ratelimit/README.zh-CN.md)。
+- **其他刷接口限制**：注册按地址限制（15 分钟 50 次），找回密码问题查询按地址限制（15 分钟 50 次），
+  任务创建按登录用户或匿名地址限制（15 分钟 200 次）；超限同样返回 `429 too_many_attempts`，阈值与窗口可配置。
 - **不登录也能预测**：任务照常创建，只是 `user_id` 为空；登录后创建的任务会记下归属。
+  匿名终态任务超过 `YCSP_TASK_RETENTION_DAYS`（默认 30 天）后由周期性补扫删除；登录用户的记录不会自动删除。
 - **修改密码**：`PUT /api/users/me/password` 需要当前密码，沿用注册时的密码策略，并拒绝与旧密码相同的新密码；当前会话保持登录。
 - **安全问题重置**：注册时可以选填问题与答案；登录后也可以设置或更新（需要当前密码）。答案会去掉首尾空格并转小写，只存 bcrypt 哈希。`POST /api/password-resets` 校验答案后设置新密码并直接登录。账号不存在、没设安全问题、答案不对都统一返回 `password_reset_failed`，避免泄露账号是否存在；重置失败与登录失败共用限流。
 - **预测记录**：`GET /api/users/me/tasks` 只列当前账号的任务，最新在前；匿名任务没有归属，不会出现。`limit` 默认 20、最多 50，`offset` 用于翻页。
@@ -77,6 +93,7 @@ users 1 ──── n prediction_tasks 1 ──── 1 structure_results
 | `user_id` | 无符号整数 | 可空，索引，外键 → `users.id`（删用户时置空） | 未登录时为 NULL |
 | `formula` | 字符串(64) | 非空 | 用户输入的化学式原文（已去首尾空格） |
 | `trace_id` | 字符串(64) | 可空，索引 | 创建任务的请求编号；worker 调用数据处理层时沿用（见《日志追踪》） |
+| `access_token_hash` | 字符串(64) | 可空，索引 | 匿名任务访问令牌的 SHA-256 哈希；登录任务为空，明文只在创建响应里返回一次 |
 | `status` | 字符串(16) | 非空，联合索引 `(status, created_at)` | `pending` / `running` / `succeeded` / `failed` / `cancelled` |
 | `error_code` | 字符串(64) | 可空 | 失败时的语言无关错误码，与数据处理层的 code 同名 |
 | `error_params` | JSON | 可空 | 错误参数，如 `{"formula":"NaCl2"}` |
@@ -155,6 +172,11 @@ pending ──► running ──► succeeded
 | `YCSP_LOGIN_MAX_ATTEMPTS` | `5` | 同一昵称在窗口内允许的失败次数 |
 | `YCSP_LOGIN_IP_MAX_ATTEMPTS` | `20` | 同一地址在窗口内允许的失败次数 |
 | `YCSP_LOGIN_BLOCK_SECONDS` | `900`（15 分钟） | 失败计数的窗口长度，也是锁定时的等待时间 |
+| `YCSP_ABUSE_WINDOW_SECONDS` | `900`（15 分钟） | 注册 / 问题查询 / 任务创建限流的窗口 |
+| `YCSP_REGISTRATION_MAX_ATTEMPTS` | `50` | 同一地址在窗口内允许的注册尝试次数 |
+| `YCSP_RESET_QUESTION_MAX_ATTEMPTS` | `50` | 同一地址在窗口内允许的安全问题查询次数 |
+| `YCSP_TASK_CREATE_MAX_ATTEMPTS` | `200` | 登录用户或匿名地址在窗口内允许的任务创建次数 |
+| `YCSP_TASK_RETENTION_DAYS` | `30` | 匿名终态任务的保留天数；`0` 表示不清理；登录用户的记录始终保留 |
 | `YCSP_TRUSTED_PROXIES` | 空 | 可信反向代理的 IP / CIDR（逗号分隔）。只有直连地址命中这里才读 `X-Forwarded-For`；nginx 同机填 `127.0.0.1/32`。禁止 `0.0.0.0/0` |
 
 ### 生产数据库（PostgreSQL）
@@ -172,7 +194,7 @@ YCSP_TASK_WORKERS=4
 部署顺序：
 
 1. 先跑一次 `go run . -migrate-only` 建表/补列（这个参数不受 `YCSP_DB_AUTO_MIGRATE` 影响）。
-2. 再正常启动 `go run .`；生产默认不会在启动时自动改表。缺少表时启动会失败，并提示先跑 `-migrate-only`。
+2. 再正常启动 `go run .`；生产默认不会在启动时自动改表。缺少表或关键列时启动会失败，并提示先跑 `-migrate-only`。
 3. 连接池先用默认值（20 打开 / 10 空闲 / 30 分钟上限），有压测数据后再调
    `YCSP_DB_MAX_OPEN_CONNS` / `YCSP_DB_MAX_IDLE_CONNS` / `YCSP_DB_CONN_MAX_LIFETIME_SECONDS`。
 4. `YCSP_TASK_WORKERS` 默认值：SQLite 1，Postgres / MySQL 4；范围 1~16。
@@ -279,7 +301,7 @@ go run .
 - 注册与登录需要 Redis（默认 `redis://127.0.0.1:6379/0`）；本地没有 Redis 时设 `YCSP_SESSION_DRIVER=memory`。
 - 任务接口要先启动数据处理层：联系不上或超时时任务会以 `compute_unreachable` / `compute_timeout` 失败（不会一直卡在 pending）。
 - 拉不到 Go 依赖时（`proxy.golang.org` 不通）：先 `go env -w GOPROXY=https://goproxy.cn,direct`，再 `go mod tidy`。
-- 部署在 nginx 后面时配置 `YCSP_TRUSTED_PROXIES`，否则登录限流会按 nginx 的 IP 统计（见《反向代理部署（nginx）》）。
+- 部署在 nginx 后面时配置 `YCSP_TRUSTED_PROXIES`，否则登录与刷接口限流都会按 nginx 的 IP 统计（见《反向代理部署（nginx）》）。
 - 测试：`go test ./...`；加 `-cover` 看覆盖率，加 `-race` 检查并发创建与超时路径（当前 `env` 100%、`store` 92.9%、`auth` 91.4%、`session` 84.1%、
   `api` 84.0%、`traceid` 90%，任务与账号包在 74%~85%；只有启动入口 `main()` 不测，因为它会真的占用端口）。
 - 跨层错误传播测试：[`integration/`](./integration/README.zh-CN.md)。先启动数据处理层，设置 `YCSP_TEST_COMPUTE_URL`，再跑 `go test -tags=integration ./integration/...`；验证 Python 的错误码和参数能落到 Go 任务上，并确认前端语言包有中文文案。

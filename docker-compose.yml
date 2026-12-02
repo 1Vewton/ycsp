@@ -1,5 +1,8 @@
 name: ycsp-dev
 
+# 默认只绑定宿主机回环地址，避免把开发数据库、Redis、compute 暴露到局域网。
+# 需要从别的设备访问前端时，只把 frontend 的左侧改成 0.0.0.0；
+# 不要把 backend / compute / postgres / redis 暴露到公网。
 services:
   postgres:
     image: postgres:16-alpine
@@ -8,7 +11,7 @@ services:
       POSTGRES_PASSWORD: ycsp
       POSTGRES_DB: ycsp
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -21,7 +24,7 @@ services:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "6380:6379"
+      - "127.0.0.1:6380:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -40,7 +43,7 @@ services:
       # Docker Desktop 的 bind mount 不一定能收到文件事件，强制轮询才能热重载。
       WATCHFILES_FORCE_POLLING: "true"
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
     volumes:
       - ./compute:/app
       - compute_venv:/app/.venv
@@ -74,7 +77,7 @@ services:
       YCSP_REDIS_URL: redis://redis:6379/0
       YCSP_COOKIE_SECURE: "false"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./backend:/app
       - go_mod_cache:/go/pkg/mod
@@ -103,7 +106,7 @@ services:
       # Vite 在 Docker Desktop 的 bind mount 上同样可能收不到文件事件。
       CHOKIDAR_USEPOLLING: "true"
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     volumes:
       - ./frontend:/app
       - frontend_node_modules:/app/node_modules

@@ -10,9 +10,11 @@ from app.constants.codes import (
     CAVEAT_NEAR_BOUNDARY,
     CAVEAT_POLYMORPH,
     CAVEAT_RADIUS_RATIO_EMPIRICAL,
+    CAVEAT_STOICHIOMETRY_EMPIRICAL,
     CAVEAT_STOICHIOMETRY_OUTSIDE_BAND,
     ERROR_COMPOSITION_NOT_SUPPORTED,
     ERROR_FORMULA_CHARGE_UNBALANCED,
+    ERROR_VALENCE_NOT_SUPPORTED,
     RULE_RADIUS_RATIO,
     RULE_RUTILE_EXPERIMENTAL,
     RULE_WURTZITE_EXPERIMENTAL,
@@ -89,6 +91,7 @@ def test_calcium_fluoride_is_fluorite():
     candidate = only_candidate("CaF2")
 
     assert candidate.prototype == PROTOTYPE_FLUORITE
+    assert candidate.coordination_number == 8
     assert candidate.cell.edge_a_angstrom == pytest.approx(
         5.38, abs=CELL_EDGE_TOLERANCE_ANGSTROM
     )
@@ -100,10 +103,30 @@ def test_sodium_oxide_is_antifluorite():
     candidate = only_candidate("Na2O")
 
     assert candidate.prototype == PROTOTYPE_ANTIFLUORITE
+    # 配位数按阳离子计：Na+ 填四面体空隙，是 4 配位；O2- 才是 8 配位。
+    assert candidate.coordination_number == 4
     assert candidate.cell.edge_a_angstrom == pytest.approx(
         5.59, abs=CELL_EDGE_TOLERANCE_ANGSTROM
     )
     assert atoms_per_symbol(candidate) == {"Na": 8, "O": 4}
+    assert CAVEAT_STOICHIOMETRY_OUTSIDE_BAND in caveat_codes(candidate)
+    assert CAVEAT_STOICHIOMETRY_EMPIRICAL in caveat_codes(candidate)
+
+
+def test_uncurated_one_to_two_composition_gets_empirical_caveat():
+    """BaCl2 半径比在理想区间，但不是萤石型；必须提示结果按个数比推断。"""
+    candidate = only_candidate("BaCl2")
+
+    assert candidate.prototype == PROTOTYPE_FLUORITE
+    assert CAVEAT_STOICHIOMETRY_EMPIRICAL in caveat_codes(candidate)
+    assert CAVEAT_STOICHIOMETRY_OUTSIDE_BAND not in caveat_codes(candidate)
+
+
+def test_outside_band_one_to_two_composition_keeps_outside_caveat():
+    candidate = only_candidate("CaCl2")
+
+    assert candidate.prototype == PROTOTYPE_FLUORITE
+    assert CAVEAT_STOICHIOMETRY_EMPIRICAL in caveat_codes(candidate)
     assert CAVEAT_STOICHIOMETRY_OUTSIDE_BAND in caveat_codes(candidate)
 
 
@@ -273,6 +296,10 @@ def test_unlisted_ionic_pair_falls_back_to_radius_ratio(monkeypatch):
         ("O", ERROR_COMPOSITION_NOT_SUPPORTED),
         ("Al2O3", ERROR_COMPOSITION_NOT_SUPPORTED),
         ("NaCl2", ERROR_FORMULA_CHARGE_UNBALANCED),
+        ("Fe2O3", ERROR_VALENCE_NOT_SUPPORTED),
+        ("Ti2O3", ERROR_VALENCE_NOT_SUPPORTED),
+        ("Na2O2", ERROR_VALENCE_NOT_SUPPORTED),
+        ("FeS2", ERROR_VALENCE_NOT_SUPPORTED),
     ],
 )
 def test_uncovered_composition_reports_translatable_code(formula: str, expected_code: str):

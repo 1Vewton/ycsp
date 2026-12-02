@@ -65,6 +65,8 @@ const (
 
 // 通用错误。
 const (
-	RequestInvalidBody = "request_invalid_body"
-	InternalError      = "internal_error"
+	RequestInvalidBody  = "request_invalid_body"
+	RequestBodyTooLarge = "request_body_too_large" // 参数 max_bytes
+	EndpointNotFound    = "endpoint_not_found"     // 未知路径或不允许的方法
+	InternalError       = "internal_error"
 )

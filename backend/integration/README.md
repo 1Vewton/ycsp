@@ -7,9 +7,10 @@ It answers task 4.3: when Python rejects a formula, the Go task must keep the sa
 
 ## What it checks
 
-- `POST /api/tasks` sends `NaCl2`, `Xx2` and `H2O` to the real Python `/predict`.
-- The task ends as `failed` with `formula_charge_unbalanced`, `element_not_supported` and `composition_not_supported` respectively.
+- `POST /api/tasks` sends `NaCl2`, `Xx2`, `H2O` and `Fe2O3` to the real Python `/predict`.
+- The task ends as `failed` with `formula_charge_unbalanced`, `element_not_supported`, `composition_not_supported` and `valence_not_supported` respectively.
 - The failure keeps the upstream `params` (formula / symbol / position).
+- The task is anonymous, so the create response's `access_token` is sent back in `X-Task-Token` when polling; this also exercises the task access check.
 - `frontend/src/locales/zh.ts` has the key and the expected Chinese sentence; `en.ts` has the key.
 - Rendering the code into the result page is covered by `frontend/tests/ResultView.test.ts`.
 

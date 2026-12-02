@@ -4,6 +4,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from app import SERVICE_NAME, SERVICE_VERSION
+from app.api.body_limit import MAX_REQUEST_BODY_BYTES, BodySizeLimitMiddleware
 from app.api.errors import register_error_handlers
 from app.api.health import router as health_router
 from app.api.predict import router as predict_router
@@ -14,7 +15,8 @@ from app.logging_setup import configure_logging
 configure_logging()
 
 app = FastAPI(title=SERVICE_NAME, version=SERVICE_VERSION)
-# 先确定请求编号，后面的路由与异常日志都能读到它。
+# 先装 body limit，再装请求编号：后装的是外层，超限响应也会带 X-Request-ID。
+app.add_middleware(BodySizeLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
 app.add_middleware(RequestContextMiddleware)
 app.include_router(health_router)
 app.include_router(predict_router)

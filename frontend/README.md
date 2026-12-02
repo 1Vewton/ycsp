@@ -66,6 +66,7 @@ Login is not required for prediction; tasks can be created without signing in, t
 | Error copy | The frontend receives only language-neutral `code` + `params` and uses `tCode()` to read the current language from `src/locales/`; the backend never returns Chinese or English |
 | Session | The backend sets the login cookie as `HttpOnly`; the frontend neither reads nor stores it; same-origin requests carry it automatically |
 | Task flow | `POST /api/tasks` returns `pending` immediately → poll `GET /api/tasks/:id` every second → fetch `/result` on success; only queued tasks can be cancelled |
+| Anonymous task access | The create response's `task.access_token` goes into the result page hash (`?token=...`) and later requests send it in `X-Task-Token`; signed-in tasks carry no token and are checked by account ownership; the token is returned once and never again on reads |
 | Tracing | Every request carries `X-Request-ID`; on failure `ApiError.requestId` keeps the same value |
 | Content safety | Backend technical details are never shown to students; unknown codes display `unknown_code`, and details go only to the console |
 

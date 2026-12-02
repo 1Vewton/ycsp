@@ -25,7 +25,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/account', name: 'account', component: AccountView },
   // 个人预测记录；未登录时页面会提示去登录。
   { path: '/history', name: 'history', component: HistoryView },
-  // 任务编号写在地址里：刷新结果页还能回到同一个任务。
+  // 任务编号写在地址里：刷新结果页还能回到同一个任务；匿名任务另带 ?token=...。
   { path: '/result/:taskId', name: 'result', component: ResultView },
   // 地址输错时不要停在空白页，直接回首页。
   { path: '/:pathMatch(.*)*', redirect: '/' },

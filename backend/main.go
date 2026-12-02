@@ -3,9 +3,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
 	"net/netip"
 	"strings"
 	"time"
@@ -43,6 +45,22 @@ const (
 	// 默认不信任任何反向代理：只有显式配置后才会读 X-Forwarded-For。
 	defaultTrustedProxies = ""
 
+	// 非登录接口的刷接口限制：注册、找回密码问题查询、任务创建。
+	// 任务创建按登录用户或匿名地址计数，其余按地址计数。
+	defaultAbuseWindowSeconds = 15 * 60
+	// 默认值按“一个班共用一个出口 IP”估：注册/找回密码留出 50 次，
+	// 预测留出 200 次；仍能挡住批量刷接口，又不会误伤正常课堂。
+	defaultRegistrationMaxAttempts    = 50
+	defaultResetQuestionMaxAttempts   = 50
+	defaultTaskCreateMaxAttempts      = 200
+	defaultAnonymousTaskRetentionDays = 30
+
+	// HTTP 服务器超时：防止慢连接长期占住连接。
+	serverReadHeaderTimeout = 5 * time.Second
+	serverReadTimeout       = 15 * time.Second
+	serverWriteTimeout      = 30 * time.Second
+	serverIdleTimeout       = 60 * time.Second
+
 	// 运行环境：development / test 允许 SQLite；production 要求服务端数据库。
 	environmentDevelopment = "development"
 	environmentTest        = "test"
@@ -68,6 +86,8 @@ type appSettings struct {
 	taskWorkers    int
 	sessions       sessionSettings
 	loginLimit     loginLimitSettings
+	abuseLimits    abuseLimitSettings
+	taskRetention  int // 天；0 表示不自动清理匿名任务
 	trustedProxies []netip.Prefix
 }
 
@@ -84,6 +104,14 @@ type loginLimitSettings struct {
 	maxAttemptsPerAccount int
 	maxAttemptsPerAddress int
 	window                time.Duration
+}
+
+// abuseLimitSettings 是注册、找回密码问题查询与任务创建的尝试限流。
+type abuseLimitSettings struct {
+	registrationMaxAttempts  int
+	resetQuestionMaxAttempts int
+	taskCreateMaxAttempts    int
+	window                   time.Duration
 }
 
 func main() {
@@ -147,6 +175,34 @@ func main() {
 		log.Fatal(err)
 	}
 
+	registrationLimiter, err := ratelimit.NewLimiter(
+		loginCounter,
+		"ycsp:register:",
+		settings.abuseLimits.registrationMaxAttempts,
+		settings.abuseLimits.window,
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	resetQuestionLimiter, err := ratelimit.NewLimiter(
+		loginCounter,
+		"ycsp:reset-question:",
+		settings.abuseLimits.resetQuestionMaxAttempts,
+		settings.abuseLimits.window,
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	taskCreateLimiter, err := ratelimit.NewLimiter(
+		loginCounter,
+		"ycsp:task-create:",
+		settings.abuseLimits.taskCreateMaxAttempts,
+		settings.abuseLimits.window,
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	taskService, err := tasks.NewWithWorkers(
 		database,
 		compute.NewClient(settings.computeBaseURL),
@@ -155,6 +211,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	taskService.SetAnonymousTaskRetention(
+		time.Duration(settings.taskRetention) * 24 * time.Hour,
+	)
 	workerContext, stopWorkers := context.WithCancel(context.Background())
 	taskService.Start(workerContext)
 	// defer 后进先出：先停 worker，再由更早注册的 defer 关闭数据库连接。
@@ -173,6 +232,11 @@ func main() {
 			SecureCookies:   settings.sessions.secureCookie,
 			LoginGuard:      loginGuard,
 			TrustedProxies:  settings.trustedProxies,
+		},
+		Abuse: api.AbuseLimiters{
+			Registration:          registrationLimiter,
+			PasswordResetQuestion: resetQuestionLimiter,
+			TaskCreation:          taskCreateLimiter,
 		},
 	})
 
@@ -196,8 +260,21 @@ func main() {
 		log.Printf("%s trusted proxies: %d", api.ServiceName, len(settings.trustedProxies))
 	}
 	log.Printf("%s listening on http://%s", api.ServiceName, address)
-	if err := router.Run(address); err != nil {
+	server := newHTTPServer(address, router)
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("%s failed to start: %v", api.ServiceName, err)
+	}
+}
+
+// newHTTPServer 给 Gin 套上显式的读写超时，避免慢连接长期占用连接。
+func newHTTPServer(address string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              address,
+		Handler:           handler,
+		ReadHeaderTimeout: serverReadHeaderTimeout,
+		ReadTimeout:       serverReadTimeout,
+		WriteTimeout:      serverWriteTimeout,
+		IdleTimeout:       serverIdleTimeout,
 	}
 }
 
@@ -254,6 +331,12 @@ func readSettings() (appSettings, error) {
 	if err != nil {
 		return appSettings{}, err
 	}
+	if listenPort < 1 || listenPort > 65535 {
+		return appSettings{}, fmt.Errorf(
+			"env: YCSP_BACKEND_PORT must be between 1 and 65535, got %d",
+			listenPort,
+		)
+	}
 
 	// SQLite 有默认文件名；其他引擎的 DSN 含地址与账号，不能瞎猜，必须显式给出。
 	databaseDriver := strings.ToLower(strings.TrimSpace(env.Get("YCSP_DB_DRIVER", defaultDatabaseDriver)))
@@ -298,6 +381,12 @@ func readSettings() (appSettings, error) {
 	if err != nil {
 		return appSettings{}, err
 	}
+	if sessionLifetimeSeconds <= 0 {
+		return appSettings{}, fmt.Errorf(
+			"env: YCSP_SESSION_LIFETIME_SECONDS must be positive, got %d",
+			sessionLifetimeSeconds,
+		)
+	}
 	cookieSecure, err := env.GetBool("YCSP_COOKIE_SECURE", defaultCookieSecure)
 	if err != nil {
 		return appSettings{}, err
@@ -318,6 +407,60 @@ func readSettings() (appSettings, error) {
 	loginBlockSeconds, err := env.GetInt("YCSP_LOGIN_BLOCK_SECONDS", defaultLoginBlockSeconds)
 	if err != nil {
 		return appSettings{}, err
+	}
+
+	abuseWindowSeconds, err := env.GetInt(
+		"YCSP_ABUSE_WINDOW_SECONDS", defaultAbuseWindowSeconds,
+	)
+	if err != nil {
+		return appSettings{}, err
+	}
+	if abuseWindowSeconds <= 0 {
+		return appSettings{}, fmt.Errorf(
+			"env: YCSP_ABUSE_WINDOW_SECONDS must be positive, got %d",
+			abuseWindowSeconds,
+		)
+	}
+	registrationMaxAttempts, err := env.GetInt(
+		"YCSP_REGISTRATION_MAX_ATTEMPTS", defaultRegistrationMaxAttempts,
+	)
+	if err != nil {
+		return appSettings{}, err
+	}
+	resetQuestionMaxAttempts, err := env.GetInt(
+		"YCSP_RESET_QUESTION_MAX_ATTEMPTS", defaultResetQuestionMaxAttempts,
+	)
+	if err != nil {
+		return appSettings{}, err
+	}
+	taskCreateMaxAttempts, err := env.GetInt(
+		"YCSP_TASK_CREATE_MAX_ATTEMPTS", defaultTaskCreateMaxAttempts,
+	)
+	if err != nil {
+		return appSettings{}, err
+	}
+	for name, attempts := range map[string]int{
+		"YCSP_REGISTRATION_MAX_ATTEMPTS":   registrationMaxAttempts,
+		"YCSP_RESET_QUESTION_MAX_ATTEMPTS": resetQuestionMaxAttempts,
+		"YCSP_TASK_CREATE_MAX_ATTEMPTS":    taskCreateMaxAttempts,
+	} {
+		if attempts < 1 {
+			return appSettings{}, fmt.Errorf(
+				"env: %s must be at least 1, got %d", name, attempts,
+			)
+		}
+	}
+	taskRetentionDays, err := env.GetInt(
+		"YCSP_TASK_RETENTION_DAYS", defaultAnonymousTaskRetentionDays,
+	)
+	if err != nil {
+		return appSettings{}, err
+	}
+	if taskRetentionDays < 0 {
+		return appSettings{}, fmt.Errorf(
+			"env: YCSP_TASK_RETENTION_DAYS must be zero or positive, got %d",
+			taskRetentionDays,
+		)
 	}
 
 	trustedProxies, err := api.ParseTrustedProxies(
@@ -352,6 +495,13 @@ func readSettings() (appSettings, error) {
 			maxAttemptsPerAddress: loginAddressAttempts,
 			window:                time.Duration(loginBlockSeconds) * time.Second,
 		},
+		abuseLimits: abuseLimitSettings{
+			registrationMaxAttempts:  registrationMaxAttempts,
+			resetQuestionMaxAttempts: resetQuestionMaxAttempts,
+			taskCreateMaxAttempts:    taskCreateMaxAttempts,
+			window:                   time.Duration(abuseWindowSeconds) * time.Second,
+		},
+		taskRetention:  taskRetentionDays,
 		trustedProxies: trustedProxies,
 	}, nil
 }

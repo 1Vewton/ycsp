@@ -5,6 +5,11 @@ package tasks
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -25,6 +30,9 @@ type Predictor interface {
 
 // ErrTaskNotFound 表示任务编号不存在。
 var ErrTaskNotFound = errors.New("tasks: task not found")
+
+// errTaskNotRunning 表示更新结果时任务已被别的 worker/实例处理，不能覆盖。
+var errTaskNotRunning = errors.New("tasks: task is no longer running")
 
 // NotReadyError 表示任务还没有结果：还在排队、计算中，或已取消。
 type NotReadyError struct {
@@ -62,7 +70,56 @@ const (
 	// DefaultHistoryLimit / MaxHistoryLimit 是“我的预测记录”每页条数的默认值与上限。
 	DefaultHistoryLimit = 20
 	MaxHistoryLimit     = 50
+
+	// DefaultAnonymousTaskRetention 是匿名任务的默认保留期；登录用户的记录不自动删除。
+	DefaultAnonymousTaskRetention = 30 * 24 * time.Hour
+	// anonymousTaskCleanupInterval 是清理匿名任务的检查间隔；真正删除由保留期决定。
+	anonymousTaskCleanupInterval = time.Hour
+	// anonymousTaskCleanupBatchSize 限制一次 SQL 删除的编号数量，避免超过
+	// SQLite 的参数上限，也避免一个事务锁住太久。
+	anonymousTaskCleanupBatchSize = 500
+	// anonymousTaskCleanupMaxBatches 限制每小时最多清理多少批，防止清理本身拖住服务。
+	anonymousTaskCleanupMaxBatches = 20
+
+	// staleRunningTaskAge 超过这个时间的 running 任务视为进程崩溃残留。
+	// 计算客户端超时是 10 秒，2 分钟留给数据库/网络抖动。
+	staleRunningTaskAge = 2 * time.Minute
+	// staleRunningCheckInterval 是检查崩溃残留 running 任务的间隔。
+	staleRunningCheckInterval = 30 * time.Second
 )
+
+const (
+	// AccessTokenHeader 是匿名任务令牌的请求头名；登录任务不需要它。
+	AccessTokenHeader = "X-Task-Token"
+	// accessTokenBytes 是匿名任务令牌的随机字节数：32 字节 = 256 位，猜中的概率可以忽略。
+	accessTokenBytes = 32
+)
+
+// newAccessToken 生成匿名任务令牌，并返回明文与可直接落库的 SHA-256 哈希。
+func newAccessToken() (string, string, error) {
+	buffer := make([]byte, accessTokenBytes)
+	if _, err := rand.Read(buffer); err != nil {
+		return "", "", fmt.Errorf("tasks: generate access token: %w", err)
+	}
+	token := base64.RawURLEncoding.EncodeToString(buffer)
+	return token, hashAccessToken(token), nil
+}
+
+// hashAccessToken 把令牌换成固定长度的十六进制哈希，数据库只存这个值。
+func hashAccessToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// AccessTokenMatches 比较请求头里的令牌与数据库中的哈希；
+// 先哈希再常量时间比较，避免通过响应时间猜测令牌。
+func AccessTokenMatches(token string, storedHash string) bool {
+	if token == "" || storedHash == "" {
+		return false
+	}
+	actualHash := hashAccessToken(token)
+	return subtle.ConstantTimeCompare([]byte(actualHash), []byte(storedHash)) == 1
+}
 
 // HistoryEntry 是一条预测记录：任务本身，以及成功时对应的结构结果。
 type HistoryEntry struct {
@@ -91,6 +148,12 @@ type Service struct {
 	// 补扫会反复读取 pending 任务，靠它避免同一个任务在队列里排队多次。
 	scheduled   map[uint]struct{}
 	scheduledMu sync.Mutex
+
+	// cleanupMu 保护匿名任务保留期与上次清理时间；补扫 goroutine 与测试可能并发访问。
+	cleanupMu      sync.Mutex
+	retention      time.Duration
+	lastCleanup    time.Time
+	lastStaleCheck time.Time
 }
 
 // New 创建任务服务，使用默认 worker 数；调用 Start 之前任务只会排队，不会执行。
@@ -114,6 +177,7 @@ func newService(database *gorm.DB, predictor Predictor, workers int) *Service {
 		queue:       make(chan uint, QueueCapacity),
 		workerCount: workers,
 		scheduled:   make(map[uint]struct{}, QueueCapacity),
+		retention:   DefaultAnonymousTaskRetention,
 	}
 }
 
@@ -136,6 +200,100 @@ func (service *Service) Stop() {
 	service.workers.Wait()
 }
 
+// SetAnonymousTaskRetention 设置匿名任务的保留期；0 表示不自动清理。
+// 必须在 Start 之前调用（main 在启动 worker 前读取配置）。
+func (service *Service) SetAnonymousTaskRetention(retention time.Duration) {
+	service.cleanupMu.Lock()
+	defer service.cleanupMu.Unlock()
+
+	if retention < 0 {
+		// 配置层已经拒绝负数；这里再兜一次，避免误把负值当成“永久保留”。
+		service.retention = 0
+		return
+	}
+	service.retention = retention
+}
+
+// CleanupAnonymousTasks 删除 created_at 早于 cutoff 的匿名终态任务及其结构结果。
+// pending / running 任务不删，避免把还在排队或计算的工作清掉；登录用户的任务不删。
+// 返回删除的任务行数，供测试与日志使用。
+func (service *Service) CleanupAnonymousTasks(cutoff time.Time) (int64, error) {
+	if cutoff.IsZero() {
+		return 0, fmt.Errorf("tasks: cleanup cutoff must not be zero")
+	}
+
+	terminalStatuses := []string{
+		store.TaskStatusSucceeded,
+		store.TaskStatusFailed,
+		store.TaskStatusCancelled,
+	}
+	var totalDeleted int64
+	for batch := 0; batch < anonymousTaskCleanupMaxBatches; batch++ {
+		var taskIDs []uint
+		if err := service.database.Model(&store.PredictionTask{}).
+			Where("user_id IS NULL AND status IN ? AND created_at < ?", terminalStatuses, cutoff).
+			Order("id").
+			Limit(anonymousTaskCleanupBatchSize).
+			Pluck("id", &taskIDs).Error; err != nil {
+			return totalDeleted, err
+		}
+		if len(taskIDs) == 0 {
+			break
+		}
+
+		deleted, err := service.deleteAnonymousTasks(taskIDs)
+		if err != nil {
+			return totalDeleted, err
+		}
+		totalDeleted += deleted
+		if len(taskIDs) < anonymousTaskCleanupBatchSize {
+			break
+		}
+	}
+	return totalDeleted, nil
+}
+
+// deleteAnonymousTasks 在一个事务里删除一批匿名任务及其结构结果。
+func (service *Service) deleteAnonymousTasks(taskIDs []uint) (int64, error) {
+	var deleted int64
+	err := service.database.Transaction(func(transaction *gorm.DB) error {
+		if err := transaction.Where("task_id IN ?", taskIDs).
+			Delete(&store.StructureResult{}).Error; err != nil {
+			return err
+		}
+		result := transaction.Where("id IN ?", taskIDs).Delete(&store.PredictionTask{})
+		if result.Error != nil {
+			return result.Error
+		}
+		deleted = result.RowsAffected
+		return nil
+	})
+	return deleted, err
+}
+
+// cleanupExpiredAnonymousTasks 由补扫循环按固定间隔调用。
+// 删除失败只记日志，不能影响 pending 任务的补扫。
+func (service *Service) cleanupExpiredAnonymousTasks(now time.Time) {
+	service.cleanupMu.Lock()
+	retention := service.retention
+	lastCleanup := service.lastCleanup
+	if retention <= 0 || now.Sub(lastCleanup) < anonymousTaskCleanupInterval {
+		service.cleanupMu.Unlock()
+		return
+	}
+	service.lastCleanup = now
+	service.cleanupMu.Unlock()
+
+	deleted, err := service.CleanupAnonymousTasks(now.Add(-retention))
+	if err != nil {
+		log.Printf("tasks: cleanup anonymous tasks: %v", err)
+		return
+	}
+	if deleted > 0 {
+		log.Printf("tasks: cleaned up %d anonymous task(s) older than %s", deleted, retention)
+	}
+}
+
 // Create 建一条 pending 任务并排队，立即返回；userID 为空表示匿名预测。
 // ctx 里带着这次请求的 trace_id，worker 调用计算层时继续使用。
 func (service *Service) Create(
@@ -146,6 +304,16 @@ func (service *Service) Create(
 		UserID:  userID,
 		Status:  store.TaskStatusPending,
 		TraceID: traceid.From(ctx),
+	}
+	// 匿名任务没有账号归属，只能靠一次性令牌证明“这是我创建的任务”；
+	// 登录任务按 user_id 校验，不需要令牌。
+	if userID == nil {
+		token, tokenHash, err := newAccessToken()
+		if err != nil {
+			return nil, err
+		}
+		task.AccessToken = token
+		task.AccessTokenHash = tokenHash
 	}
 	if err := service.database.Create(&task).Error; err != nil {
 		return nil, err
@@ -317,7 +485,10 @@ func (service *Service) sweepPending(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			now := time.Now().UTC()
+			service.requeueStaleRunningTasksIfDue(now)
 			service.enqueuePendingTasks()
+			service.cleanupExpiredAnonymousTasks(now)
 		}
 	}
 }
@@ -358,13 +529,9 @@ func (service *Service) pendingTaskIDs() ([]uint, error) {
 }
 
 // requeueUnfinished 处理上次进程退出时的残留：
-// running 说明算到一半进程挂了，退回 pending 重算；pending 说明还没开始。
+// 只回收超时的 running（崩溃残留），不碰其他实例正在执行的任务；pending 直接重新排队。
 func (service *Service) requeueUnfinished() {
-	if err := service.database.Model(&store.PredictionTask{}).
-		Where("status = ?", store.TaskStatusRunning).
-		Update("status", store.TaskStatusPending).Error; err != nil {
-		log.Printf("tasks: reset running tasks: %v", err)
-	}
+	service.requeueStaleRunningTasks(time.Now().UTC())
 
 	taskIDs, err := service.pendingTaskIDs()
 	if err != nil {
@@ -380,4 +547,37 @@ func (service *Service) requeueUnfinished() {
 	if waiting > 0 {
 		log.Printf("tasks: queue is full at startup, %d pending task(s) wait for the sweep", waiting)
 	}
+}
+
+// requeueStaleRunningTasks 把启动/运行时间早于 staleRunningTaskAge 的 running 任务退回 pending。
+// 多实例部署时，别的实例刚开始的任务不会被误回收。
+func (service *Service) requeueStaleRunningTasks(now time.Time) {
+	cutoff := now.Add(-staleRunningTaskAge)
+	update := service.database.Model(&store.PredictionTask{}).
+		Where(
+			"status = ? AND (started_at IS NULL OR started_at < ?)",
+			store.TaskStatusRunning, cutoff,
+		).
+		Update("status", store.TaskStatusPending)
+	if update.Error != nil {
+		log.Printf("tasks: reset stale running tasks: %v", update.Error)
+		return
+	}
+	if update.RowsAffected > 0 {
+		log.Printf("tasks: reset %d stale running task(s)", update.RowsAffected)
+	}
+}
+
+// requeueStaleRunningTasksIfDue 由补扫循环限频调用，避免每秒查一次数据库。
+func (service *Service) requeueStaleRunningTasksIfDue(now time.Time) {
+	service.cleanupMu.Lock()
+	lastCheck := service.lastStaleCheck
+	if !lastCheck.IsZero() && now.Sub(lastCheck) < staleRunningCheckInterval {
+		service.cleanupMu.Unlock()
+		return
+	}
+	service.lastStaleCheck = now
+	service.cleanupMu.Unlock()
+
+	service.requeueStaleRunningTasks(now)
 }

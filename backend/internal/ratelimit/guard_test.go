@@ -132,7 +132,42 @@ func TestGuardLimitsPerAddressAcrossAccounts(t *testing.T) {
 	}
 }
 
-func TestGuardTreatsAccountNamesCaseInsensitively(t *testing.T) {
+// staleCounter 模拟“计数已满但 TTL 丢失”的 Redis 键。
+// Guard 必须返回正数等待时间，不能把 0 当成未限制。
+type staleCounter struct{}
+
+func (staleCounter) Increment(
+	context.Context, string, time.Duration,
+) (int, time.Duration, error) {
+	return 9, 0, nil
+}
+
+func (staleCounter) Current(context.Context, string) (int, time.Duration, error) {
+	return 9, 0, nil
+}
+
+func (staleCounter) Reset(context.Context, string) error { return nil }
+
+func TestGuardFailsClosedWhenTheWindowIsMissing(t *testing.T) {
+	guard, err := ratelimit.NewGuard(staleCounter{}, ratelimit.Policy{
+		MaxAttemptsPerAccount: 5,
+		MaxAttemptsPerAddress: 5,
+		Window:                time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("NewGuard: %v", err)
+	}
+
+	wait, err := guard.Check(context.Background(), "小明", "10.0.0.1")
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if wait <= 0 {
+		t.Errorf("wait = %v, want a positive fallback window", wait)
+	}
+}
+
+func TestGuardKeepsCaseVariantsInSeparateCounters(t *testing.T) {
 	guard := newGuard(t, ratelimit.Policy{
 		MaxAttemptsPerAccount: 1,
 		MaxAttemptsPerAddress: 100,
@@ -144,11 +179,21 @@ func TestGuardTreatsAccountNamesCaseInsensitively(t *testing.T) {
 		t.Fatalf("RecordFailure: %v", err)
 	}
 
+	// 登录查询区分大小写，因此 alice 不能被 Alice 的失败计数锁住。
 	blocked, err := guard.Check(ctx, "alice", "10.0.0.2")
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
+	if blocked > 0 {
+		t.Errorf("alice should not share Alice's counter, got %v", blocked)
+	}
+
+	// 同一个名字仍然会被限制。
+	blocked, err = guard.Check(ctx, "Alice", "10.0.0.2")
+	if err != nil {
+		t.Fatalf("Check Alice: %v", err)
+	}
 	if blocked <= 0 {
-		t.Error("case variants of one name should share the counter")
+		t.Error("Alice should be blocked by her own failure")
 	}
 }

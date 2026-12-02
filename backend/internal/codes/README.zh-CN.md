@@ -12,7 +12,7 @@
 | 转发失败 | `compute_unreachable`、`compute_timeout`、`compute_bad_status` | 数据处理层没响应、超时或应答异常 |
 | 任务错误 | `task_not_found`、`task_not_ready`、`task_cancel_conflict` | 任务编号不存在 / 结果没算好 / 状态不允许取消 |
 | 输入错误 | `task_formula_empty`、`task_formula_too_long` | 化学式为空或过长 |
-| 通用 | `request_invalid_body`、`internal_error` | 请求体不合法、未预期异常 |
+| 通用 | `request_invalid_body`、`request_body_too_large`、`endpoint_not_found`、`internal_error` | 请求体不合法、请求体超过 8 KiB、未知路径/方法、未预期异常 |
 
 约定：
 

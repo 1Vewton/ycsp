@@ -10,15 +10,12 @@ import { faKeyboard } from '@fortawesome/free-solid-svg-icons/faKeyboard'
 import { faStethoscope } from '@fortawesome/free-solid-svg-icons/faStethoscope'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 
-import { createRequestId, REQUEST_ID_HEADER } from '../api/requestId'
+import { problemFromError, requestApi } from '../api/client'
 import { t, tCode } from '../locales'
 
-// 后端应答统一为 { service, status, code, params? }（见 backend/README.md）。
-interface BackendResponse {
-  service: string
-  status: string
-  code: string
-  params?: Record<string, unknown>
+// ping-compute 成功时除统一信封外还带 compute 字段；这里只需要 code。
+interface HealthEnvelope {
+  compute?: unknown
 }
 
 // “三步上手”的说明：只存文案 tag 与图标，具体语言由语言包决定。
@@ -61,27 +58,16 @@ async function checkBackgroundServices(): Promise<void> {
   isChecking.value = true
   checkMessage.value = ''
   checkError.value = ''
-  const requestId = createRequestId()
-  console.debug(`[ycsp] health check start request_id=${requestId}`)
 
   try {
-    const response = await fetch('/api/ping-compute', {
-      headers: { [REQUEST_ID_HEADER]: requestId },
+    const payload = await requestApi<HealthEnvelope>('/api/ping-compute', {
+      method: 'GET',
     })
-    const payload = (await response.json()) as BackendResponse
-    console.debug(
-      `[ycsp] health check done request_id=${requestId} status=${response.status}`,
-    )
-    const text = tCode(payload.code, payload.params)
-    if (response.ok && payload.status === 'ok') {
-      checkMessage.value = text
-    } else {
-      checkError.value = text
-    }
+    checkMessage.value = tCode(payload.code ?? 'internal_error', payload.params)
   } catch (error) {
-    // 技术细节只打印到控制台，界面上只显示用户看得懂的一句话。
-    console.error(`[ycsp] health check failed request_id=${requestId}`, error)
-    checkError.value = t('request_failed')
+    // requestApi 只把可翻译的 code 交给界面，技术细节已在控制台。
+    const problem = problemFromError(error)
+    checkError.value = tCode(problem.code, problem.params)
   } finally {
     isChecking.value = false
   }

@@ -92,6 +92,7 @@ docker compose down -v     # 连同 Postgres、Redis 和依赖卷一起删除
 说明：
 
 - 这套 Compose 用 PostgreSQL，不是 SQLite，开发时也走生产数据库路径。
+- 端口默认只绑定 `127.0.0.1`，数据库、Redis 与 compute 不会暴露给其他设备；如果只想让其他设备访问前端，只把 frontend 的 `ports` 左侧改成 `0.0.0.0`，不要把 backend / compute / PostgreSQL / Redis 暴露到公网。
 - 账号密码和端口只用于本地开发，不要用于生产。
 - 改了 `go.mod` / `uv.lock` / `package.json` 后，依赖卷可能还是旧的：先 `docker compose down -v`，再 `docker compose up --build`。
 - 如果宿主机端口被占用，改 `docker-compose.yml` 里 `ports` 的左侧端口。

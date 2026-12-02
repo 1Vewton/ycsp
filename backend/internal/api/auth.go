@@ -34,6 +34,10 @@ type authHandlers struct {
 	lifetime     time.Duration
 	secureCookie bool
 	addresses    clientAddressResolver
+
+	// 注册与“按昵称取安全问题”各自的尝试限流器；nil 表示未启用。
+	registrationLimiter          *ratelimit.Limiter
+	passwordResetQuestionLimiter *ratelimit.Limiter
 }
 
 func newAuthHandlers(options AuthOptions) authHandlers {
@@ -122,7 +126,15 @@ func userToPayload(user *store.User) userPayload {
 func (handlers authHandlers) register(context *gin.Context) {
 	var request registrationRequest
 	if err := context.ShouldBindJSON(&request); err != nil {
-		writeError(context, http.StatusBadRequest, codes.RequestInvalidBody, nil)
+		writeBindError(context, err)
+		return
+	}
+
+	address := handlers.addresses.Address(context.Request)
+	if retryAfter, blocked := consumeLimit(
+		context.Request.Context(), handlers.registrationLimiter, addressLimitKey(address),
+	); blocked {
+		writeTooManyAttempts(context, retryAfter)
 		return
 	}
 
@@ -153,7 +165,7 @@ func (handlers authHandlers) register(context *gin.Context) {
 func (handlers authHandlers) signIn(context *gin.Context) {
 	var request credentialsRequest
 	if err := context.ShouldBindJSON(&request); err != nil {
-		writeError(context, http.StatusBadRequest, codes.RequestInvalidBody, nil)
+		writeBindError(context, err)
 		return
 	}
 
@@ -299,7 +311,7 @@ func (handlers authHandlers) changePassword(context *gin.Context) {
 
 	var request passwordChangeRequest
 	if err := context.ShouldBindJSON(&request); err != nil {
-		writeError(context, http.StatusBadRequest, codes.RequestInvalidBody, nil)
+		writeBindError(context, err)
 		return
 	}
 
@@ -344,7 +356,7 @@ func (handlers authHandlers) setSecurityQuestion(context *gin.Context) {
 
 	var request securityQuestionRequest
 	if err := context.ShouldBindJSON(&request); err != nil {
-		writeError(context, http.StatusBadRequest, codes.RequestInvalidBody, nil)
+		writeBindError(context, err)
 		return
 	}
 
@@ -384,7 +396,16 @@ func (handlers authHandlers) setSecurityQuestion(context *gin.Context) {
 func (handlers authHandlers) passwordResetQuestion(context *gin.Context) {
 	var request passwordResetQuestionRequest
 	if err := context.ShouldBindJSON(&request); err != nil {
-		writeError(context, http.StatusBadRequest, codes.RequestInvalidBody, nil)
+		writeBindError(context, err)
+		return
+	}
+
+	address := handlers.addresses.Address(context.Request)
+	if retryAfter, blocked := consumeLimit(
+		context.Request.Context(), handlers.passwordResetQuestionLimiter,
+		addressLimitKey(address),
+	); blocked {
+		writeTooManyAttempts(context, retryAfter)
 		return
 	}
 
@@ -410,7 +431,7 @@ func (handlers authHandlers) passwordResetQuestion(context *gin.Context) {
 func (handlers authHandlers) resetPassword(context *gin.Context) {
 	var request passwordResetRequest
 	if err := context.ShouldBindJSON(&request); err != nil {
-		writeError(context, http.StatusBadRequest, codes.RequestInvalidBody, nil)
+		writeBindError(context, err)
 		return
 	}
 
@@ -527,6 +548,11 @@ func (handlers authHandlers) optionalUserID(context *gin.Context) *uint {
 	}
 	userID, err := handlers.sessions.Lookup(context.Request.Context(), sessionID)
 	if err != nil {
+		return nil
+	}
+	// 会话可能比用户活得久（账号被删除、数据库重置）：确认用户仍在，
+	// 否则任务插入 user_id 外键会失败，学生看到 500。
+	if _, err := handlers.users.ByID(userID); err != nil {
 		return nil
 	}
 	return &userID

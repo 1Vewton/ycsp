@@ -91,6 +91,7 @@ docker compose down -v     # also delete PostgreSQL, Redis and dependency volume
 Notes:
 
 - This Compose stack uses PostgreSQL, not SQLite, so development exercises the production database path.
+- Ports are bound to `127.0.0.1` by default, so the database, Redis and compute service are not reachable from other devices. To open only the frontend from another device, change the left side of the frontend `ports` entry to `0.0.0.0`; never expose backend / compute / PostgreSQL / Redis publicly.
 - The credentials and ports are for local development only; do not use them in production.
 - After changing `go.mod` / `uv.lock` / `package.json`, the dependency volumes may be stale: run `docker compose down -v`, then `docker compose up --build`.
 - If a host port is already in use, change the left-hand side of the corresponding `ports` entry in `docker-compose.yml`.

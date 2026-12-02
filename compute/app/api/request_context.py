@@ -67,6 +67,9 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             or new_request_id()
         )
         token = request_id_context.set(request_id)
+        # 异常处理器可能运行在另一个 ContextVar 上下文里，额外放进 request.state，
+        # 这样 500 应答也能带同一个 X-Request-ID。
+        request.state.request_id = request_id
         started_at = time.perf_counter()
 
         try:

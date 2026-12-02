@@ -55,6 +55,11 @@ const route = useRoute()
 const rawTaskId = computed(() => String(route.params.taskId ?? ''))
 const taskId = computed(() => Number(rawTaskId.value))
 const hasValidTaskId = computed(() => Number.isInteger(taskId.value) && taskId.value > 0)
+// 匿名任务的结果页地址带 ?token=...；登录任务没有令牌，按后端会话归属校验。
+const accessToken = computed(() => {
+  const token = route.query.token
+  return typeof token === 'string' ? token : ''
+})
 
 const task = ref<TaskSnapshot | null>(null)
 const loadFailure = ref<TaskProblem | null>(null)
@@ -67,6 +72,8 @@ const isLoadingStructure = ref(false)
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 // 离开页面后不再写状态、不再排下一次轮询（请求本身无法取消，丢掉结果即可）。
 let isStopped = false
+// 路由参数变化时递增：旧任务的响应即使晚到，也不能覆盖新任务。
+let loadGeneration = 0
 
 const statusTag = computed(() => (task.value === null ? '' : STATUS_TAGS[task.value.status]))
 const statusIcon = computed(() => (task.value === null ? null : STATUS_ICONS[task.value.status]))
@@ -104,9 +111,10 @@ function stepClass(index: number): string {
 }
 
 async function loadTask(): Promise<void> {
+  const generation = loadGeneration
   try {
-    const snapshot = await fetchTask(taskId.value)
-    if (isStopped) {
+    const snapshot = await fetchTask(taskId.value, accessToken.value)
+    if (isStopped || generation !== loadGeneration) {
       return
     }
     task.value = snapshot
@@ -121,7 +129,7 @@ async function loadTask(): Promise<void> {
       void loadStructure()
     }
   } catch (error) {
-    if (isStopped) {
+    if (isStopped || generation !== loadGeneration) {
       return
     }
     stopPolling()
@@ -134,19 +142,31 @@ async function loadStructure(): Promise<void> {
   if (task.value === null || task.value.status !== 'succeeded') {
     return
   }
+  const generation = loadGeneration
+  const requestedTaskId = task.value.id
   isLoadingStructure.value = true
   structureFailure.value = null
   try {
-    const result = await fetchTaskResult(task.value.id)
-    if (!isStopped) {
+    const result = await fetchTaskResult(requestedTaskId, accessToken.value)
+    if (
+      !isStopped &&
+      generation === loadGeneration &&
+      task.value?.id === requestedTaskId
+    ) {
       structure.value = result
     }
   } catch (error) {
-    if (!isStopped) {
+    if (
+      !isStopped &&
+      generation === loadGeneration &&
+      task.value?.id === requestedTaskId
+    ) {
       structureFailure.value = problemFromError(error)
     }
   } finally {
-    isLoadingStructure.value = false
+    if (generation === loadGeneration) {
+      isLoadingStructure.value = false
+    }
   }
 }
 
@@ -169,6 +189,8 @@ function stopPolling(): void {
 
 function startWatching(): void {
   stopPolling()
+  loadGeneration += 1
+  isCancelling.value = false
   task.value = null
   loadFailure.value = null
   cancelFailure.value = null
@@ -187,24 +209,27 @@ async function cancelCurrentTask(): Promise<void> {
   if (task.value === null || task.value.status !== 'pending') {
     return
   }
+  const generation = loadGeneration
   isCancelling.value = true
   cancelFailure.value = null
   try {
-    const snapshot = await cancelTask(task.value.id)
-    if (isStopped) {
+    const snapshot = await cancelTask(task.value.id, accessToken.value)
+    if (isStopped || generation !== loadGeneration) {
       return
     }
     stopPolling()
     task.value = snapshot
   } catch (error) {
-    if (isStopped) {
+    if (isStopped || generation !== loadGeneration) {
       return
     }
     cancelFailure.value = problemFromError(error)
     // 取消与开始计算同时发生时，重新拉一次状态，页面才不会停在旧状态。
     void loadTask()
   } finally {
-    isCancelling.value = false
+    if (generation === loadGeneration) {
+      isCancelling.value = false
+    }
   }
 }
 
@@ -221,7 +246,7 @@ onBeforeUnmount(() => {
   isStopped = true
   stopPolling()
 })
-watch(taskId, startWatching)
+watch([taskId, accessToken], startWatching)
 </script>
 
 <template>

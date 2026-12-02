@@ -26,7 +26,7 @@ postgres / mysql have no defaults: a connection string contains an address and c
 - **Startup Ping**: `Open` pings the database with a 5-second timeout, so a wrong DSN or an unreachable server fails at startup instead of on the first request.
 - **Connection pool**: SQLite is fixed at 1 open / 1 idle connection because it allows only one writer; Postgres / MySQL default to 20 open / 10 idle / 30-minute lifetime. `MaxOpenConns` / `MaxIdleConns` / `ConnMaxLifetime` can be overridden through `YCSP_DB_MAX_OPEN_CONNS` / `YCSP_DB_MAX_IDLE_CONNS` / `YCSP_DB_CONN_MAX_LIFETIME_SECONDS`.
 - **SQLite foreign-key checks are off by default**: `Open` automatically appends `_pragma=foreign_keys(1)` to the connection string; otherwise `ON DELETE CASCADE` / `SET NULL` do not work (covered by tests). Postgres enforces foreign keys natively.
-- **Migrations**: development/test auto-migrate at startup (`YCSP_DB_AUTO_MIGRATE=true`); production defaults to `false`, and `EnsureSchema` verifies that the three tables exist before the server starts. Run `go run . -migrate-only` once before deployment.
+- **Migrations**: development/test auto-migrate at startup (`YCSP_DB_AUTO_MIGRATE=true`); production defaults to `false`, and `EnsureSchema` verifies that the three tables and their required columns exist before the server starts. A missing table/column fails fast and asks for `go run . -migrate-only`.
 
 ## Conventions
 

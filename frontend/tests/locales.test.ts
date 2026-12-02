@@ -81,9 +81,19 @@ describe('取词与占位符', () => {
 
     const text = tCode('task_future_code')
 
-    expect(text).toBe(t('unknown_code', { code: 'task_future_code' }))
-    expect(text).toContain('task_future_code')
+    expect(text).toBe(t('unknown_code'))
+    expect(text).not.toContain('task_future_code')
     expect(warn).toHaveBeenCalledOnce()
+  })
+
+  it('向学生显示的错误不包含内部地址或状态码', async () => {
+    const { tCode } = await loadLocales()
+
+    const unreachable = tCode('compute_unreachable', { url: 'http://127.0.0.1:8001' })
+    expect(unreachable).not.toContain('127.0.0.1')
+
+    const badStatus = tCode('compute_bad_status', { status_code: 500 })
+    expect(badStatus).not.toContain('500')
   })
 
   it('新增的晶胞形状、结构型与规则文案都已收录', async () => {
@@ -115,7 +125,7 @@ describe('取词与占位符', () => {
     ]
 
     for (const rule of rules) {
-      expect(tCode(rule, params)).not.toBe(t('unknown_code', { code: rule }))
+      expect(tCode(rule, params)).not.toBe(t('unknown_code'))
     }
   })
 })

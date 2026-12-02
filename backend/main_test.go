@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"net/netip"
 	"testing"
 	"time"
@@ -31,6 +32,11 @@ func clearSettings(t *testing.T) {
 		"YCSP_LOGIN_MAX_ATTEMPTS",
 		"YCSP_LOGIN_IP_MAX_ATTEMPTS",
 		"YCSP_LOGIN_BLOCK_SECONDS",
+		"YCSP_ABUSE_WINDOW_SECONDS",
+		"YCSP_REGISTRATION_MAX_ATTEMPTS",
+		"YCSP_RESET_QUESTION_MAX_ATTEMPTS",
+		"YCSP_TASK_CREATE_MAX_ATTEMPTS",
+		"YCSP_TASK_RETENTION_DAYS",
 		"YCSP_TRUSTED_PROXIES",
 	} {
 		t.Setenv(key, "")
@@ -98,6 +104,30 @@ func TestReadSettingsUsesDefaults(t *testing.T) {
 	}
 	if settings.loginLimit.window != 15*time.Minute {
 		t.Errorf("login block window = %v, want 15m", settings.loginLimit.window)
+	}
+	if settings.abuseLimits.registrationMaxAttempts != 50 {
+		t.Errorf(
+			"registration attempts = %d, want 50",
+			settings.abuseLimits.registrationMaxAttempts,
+		)
+	}
+	if settings.abuseLimits.resetQuestionMaxAttempts != 50 {
+		t.Errorf(
+			"reset question attempts = %d, want 50",
+			settings.abuseLimits.resetQuestionMaxAttempts,
+		)
+	}
+	if settings.abuseLimits.taskCreateMaxAttempts != 200 {
+		t.Errorf(
+			"task create attempts = %d, want 200",
+			settings.abuseLimits.taskCreateMaxAttempts,
+		)
+	}
+	if settings.abuseLimits.window != 15*time.Minute {
+		t.Errorf("abuse window = %v, want 15m", settings.abuseLimits.window)
+	}
+	if settings.taskRetention != 30 {
+		t.Errorf("task retention = %d days, want 30", settings.taskRetention)
 	}
 }
 
@@ -298,6 +328,70 @@ func TestReadSettingsRejectsInvalidLoginLimit(t *testing.T) {
 	}
 }
 
+func TestReadSettingsPrefersAbuseLimitEnvironment(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("YCSP_ABUSE_WINDOW_SECONDS", "120")
+	t.Setenv("YCSP_REGISTRATION_MAX_ATTEMPTS", "3")
+	t.Setenv("YCSP_RESET_QUESTION_MAX_ATTEMPTS", "4")
+	t.Setenv("YCSP_TASK_CREATE_MAX_ATTEMPTS", "5")
+	t.Setenv("YCSP_TASK_RETENTION_DAYS", "7")
+
+	settings, err := readSettings()
+	if err != nil {
+		t.Fatalf("readSettings: %v", err)
+	}
+	if settings.abuseLimits.window != 2*time.Minute {
+		t.Errorf("abuse window = %v, want 2m", settings.abuseLimits.window)
+	}
+	if settings.abuseLimits.registrationMaxAttempts != 3 ||
+		settings.abuseLimits.resetQuestionMaxAttempts != 4 ||
+		settings.abuseLimits.taskCreateMaxAttempts != 5 {
+		t.Errorf("abuse limits = %+v", settings.abuseLimits)
+	}
+	if settings.taskRetention != 7 {
+		t.Errorf("task retention = %d, want 7", settings.taskRetention)
+	}
+}
+
+func TestReadSettingsRejectsInvalidAbuseLimits(t *testing.T) {
+	for _, testCase := range []struct {
+		key   string
+		value string
+	}{
+		{"YCSP_ABUSE_WINDOW_SECONDS", "0"},
+		{"YCSP_REGISTRATION_MAX_ATTEMPTS", "0"},
+		{"YCSP_RESET_QUESTION_MAX_ATTEMPTS", "-1"},
+		{"YCSP_TASK_CREATE_MAX_ATTEMPTS", "zero"},
+		{"YCSP_TASK_RETENTION_DAYS", "-1"},
+	} {
+		clearSettings(t)
+		t.Setenv(testCase.key, testCase.value)
+		if _, err := readSettings(); err == nil {
+			t.Errorf("expected an error for %s=%s", testCase.key, testCase.value)
+		}
+	}
+}
+
+func TestReadSettingsRejectsNonPositiveSessionLifetime(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("YCSP_SESSION_LIFETIME_SECONDS", "0")
+
+	if _, err := readSettings(); err == nil {
+		t.Fatal("expected an error for a zero session lifetime")
+	}
+}
+
+func TestNewHTTPServerSetsTimeouts(t *testing.T) {
+	server := newHTTPServer("127.0.0.1:0", http.NotFoundHandler())
+
+	if server.ReadHeaderTimeout != serverReadHeaderTimeout ||
+		server.ReadTimeout != serverReadTimeout ||
+		server.WriteTimeout != serverWriteTimeout ||
+		server.IdleTimeout != serverIdleTimeout {
+		t.Errorf("server timeouts = %+v", server)
+	}
+}
+
 func TestReadSettingsParsesTrustedProxies(t *testing.T) {
 	clearSettings(t)
 	t.Setenv("YCSP_TRUSTED_PROXIES", "127.0.0.1, 10.0.0.0/8")
@@ -352,11 +446,12 @@ func TestNewSessionBackendSupportsMemoryAndRejectsUnknownDrivers(t *testing.T) {
 }
 
 func TestReadSettingsRejectsInvalidPort(t *testing.T) {
-	clearSettings(t)
-	t.Setenv("YCSP_BACKEND_PORT", "8000x")
-
-	if _, err := readSettings(); err == nil {
-		t.Fatal("expected an error for a non-numeric port")
+	for _, port := range []string{"8000x", "0", "65536", "-1"} {
+		clearSettings(t)
+		t.Setenv("YCSP_BACKEND_PORT", port)
+		if _, err := readSettings(); err == nil {
+			t.Errorf("expected an error for YCSP_BACKEND_PORT=%s", port)
+		}
 	}
 }
 

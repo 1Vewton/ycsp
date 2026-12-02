@@ -126,13 +126,21 @@ func (service *Service) succeed(
 		if err := transaction.Create(&result).Error; err != nil {
 			return err
 		}
-		return transaction.Model(&store.PredictionTask{}).
-			Where("id = ?", taskID).
+		update := transaction.Model(&store.PredictionTask{}).
+			Where("id = ? AND status = ?", taskID, store.TaskStatusRunning).
 			Updates(map[string]any{
 				"status":      store.TaskStatusSucceeded,
 				"finished_at": finishedAt,
 				"duration_ms": durationMilliseconds,
-			}).Error
+			})
+		if update.Error != nil {
+			return update.Error
+		}
+		if update.RowsAffected == 0 {
+			// 另一个 worker/实例已经处理了这条任务；回滚本次结果，不能覆盖对方。
+			return errTaskNotRunning
+		}
+		return nil
 	})
 }
 
@@ -155,7 +163,7 @@ func (service *Service) fail(
 	}
 
 	update := service.database.Model(&store.PredictionTask{}).
-		Where("id = ?", taskID).
+		Where("id = ? AND status = ?", taskID, store.TaskStatusRunning).
 		Updates(map[string]any{
 			"status":       store.TaskStatusFailed,
 			"error_code":   code,
@@ -167,6 +175,14 @@ func (service *Service) fail(
 		log.Printf(
 			"tasks: mark failed trace_id=%s task_id=%d error=%v",
 			traceID, taskID, update.Error,
+		)
+		return
+	}
+	if update.RowsAffected == 0 {
+		// 任务已被另一个 worker/实例完成或取消，不能把它覆盖成 failed。
+		log.Printf(
+			"tasks: task is no longer running, skip failure trace_id=%s task_id=%d",
+			traceID, taskID,
 		)
 	}
 }

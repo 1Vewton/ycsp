@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { faRotate } from '@fortawesome/free-solid-svg-icons/faRotate'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
@@ -30,34 +30,63 @@ function supportsWebGl(): boolean {
   }
 }
 
-onMounted(async () => {
+// 每次重建递增，晚到的动态 import 不能把旧结构画到新结果上。
+let prepareGeneration = 0
+
+async function prepareRenderer(): Promise<void> {
+  const generation = ++prepareGeneration
+  isPreparing.value = true
+  isUnavailable.value = false
+  hasFailed.value = false
+  renderer?.dispose()
+  renderer = null
+
   if (!supportsWebGl()) {
-    isUnavailable.value = true
-    isPreparing.value = false
+    if (generation === prepareGeneration) {
+      isUnavailable.value = true
+      isPreparing.value = false
+    }
     return
   }
 
   try {
     const geometry = buildStructureGeometry(props.result)
     const { StructureRenderer: Renderer } = await import('../structureRenderer')
-    if (host.value === null) {
+    if (generation !== prepareGeneration || host.value === null) {
       return
     }
     renderer = new Renderer(host.value, geometry)
   } catch (error) {
+    if (generation !== prepareGeneration) {
+      return
+    }
     // 技术细节只进控制台，界面上给学生一句能照做的提示。
     console.error(error)
     hasFailed.value = true
   } finally {
-    isPreparing.value = false
+    if (generation === prepareGeneration) {
+      isPreparing.value = false
+    }
   }
+}
+
+onMounted(() => {
+  void prepareRenderer()
 })
+
+watch(
+  () => props.result,
+  () => {
+    void prepareRenderer()
+  },
+)
 
 function resetView(): void {
   renderer?.resetView()
 }
 
 onBeforeUnmount(() => {
+  prepareGeneration += 1
   renderer?.dispose()
   renderer = null
 })

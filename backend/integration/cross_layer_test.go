@@ -45,9 +45,10 @@ type taskErrorPayload struct {
 }
 
 type taskSnapshot struct {
-	ID     uint              `json:"id"`
-	Status string            `json:"status"`
-	Error  *taskErrorPayload `json:"error"`
+	ID          uint              `json:"id"`
+	Status      string            `json:"status"`
+	Error       *taskErrorPayload `json:"error"`
+	AccessToken string            `json:"access_token"`
 }
 
 type taskEnvelope struct {
@@ -114,12 +115,19 @@ func TestPythonErrorsReachTheFrontendCopy(t *testing.T) {
 			chineseSnippet: "暂时还不能处理",
 			params:         map[string]any{"formula": "H2O"},
 		},
+		{
+			name:           "unsupported valence",
+			formula:        "Fe2O3",
+			code:           "valence_not_supported",
+			chineseSnippet: "价态",
+			params:         map[string]any{"formula": "Fe2O3"},
+		},
 	}
 
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			task := createTask(t, server.URL, testCase.formula)
-			failed := waitForFailure(t, server.URL, task.ID)
+			failed := waitForFailure(t, server.URL, task.ID, task.AccessToken)
 
 			if failed.Error == nil {
 				t.Fatalf("failed task has no error: %+v", failed)
@@ -188,14 +196,21 @@ func createTask(t *testing.T, serverURL string, formula string) taskSnapshot {
 	return *envelope.Task
 }
 
-func waitForFailure(t *testing.T, serverURL string, taskID uint) taskSnapshot {
+func waitForFailure(t *testing.T, serverURL string, taskID uint, accessToken string) taskSnapshot {
 	t.Helper()
 
 	taskURL := fmt.Sprintf("%s/api/tasks/%d", serverURL, taskID)
 	deadline := time.Now().Add(waitTimeout)
 	lastStatus := ""
 	for time.Now().Before(deadline) {
-		response, err := testHTTPClient.Get(taskURL)
+		request, err := http.NewRequest(http.MethodGet, taskURL, nil)
+		if err != nil {
+			t.Fatalf("build get task %d request: %v", taskID, err)
+		}
+		if accessToken != "" {
+			request.Header.Set(tasks.AccessTokenHeader, accessToken)
+		}
+		response, err := testHTTPClient.Do(request)
 		if err != nil {
 			t.Fatalf("get task %d: %v", taskID, err)
 		}

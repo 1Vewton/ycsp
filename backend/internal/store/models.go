@@ -47,6 +47,13 @@ type PredictionTask struct {
 	// 这样“前端一次点击 → 后端排队 → Python 计算”在日志里能串起来。
 	TraceID string `gorm:"size:64;index"`
 
+	// AccessTokenHash 是匿名任务访问令牌的 SHA-256 哈希；登录任务为空。
+	// 令牌只在创建响应里返回一次，数据库不存明文。匿名任务的结果页靠它读状态和取消，
+	// 避免任何人按自增编号猜到别人的任务（见 backend/internal/tasks）。
+	AccessTokenHash string `gorm:"size:64;index"`
+	// AccessToken 是创建时返回给前端的明文令牌，只用于本次应答，不落库。
+	AccessToken string `gorm:"-"`
+
 	// 联合索引 (status, created_at)：按状态取最早的任务时不用全表扫描。
 	Status    string    `gorm:"size:16;not null;index:idx_tasks_status_created,priority:1"`
 	CreatedAt time.Time `gorm:"index:idx_tasks_status_created,priority:2"`

@@ -81,7 +81,7 @@ export function tCode(code: string, params: TextParams = {}): string {
   const template = findTemplate(code)
   if (template === undefined) {
     console.warn(`[ycsp] 缺少 code 文案：${code}`)
-    return t('unknown_code', { code })
+    return t('unknown_code')
   }
   return fillPlaceholders(template, params)
 }

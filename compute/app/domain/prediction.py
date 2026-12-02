@@ -18,11 +18,13 @@ from app.constants.codes import (
     CAVEAT_NEAR_BOUNDARY,
     CAVEAT_POLYMORPH,
     CAVEAT_RADIUS_RATIO_EMPIRICAL,
+    CAVEAT_STOICHIOMETRY_EMPIRICAL,
     CAVEAT_STOICHIOMETRY_OUTSIDE_BAND,
     ERROR_COMPOSITION_NOT_SUPPORTED,
     ERROR_ELEMENT_DATA_MISSING,
     ERROR_FORMULA_CHARGE_UNBALANCED,
     ERROR_RADIUS_RATIO_TOO_SMALL,
+    ERROR_VALENCE_NOT_SUPPORTED,
     RULE_ANTIFLUORITE_STOICHIOMETRY,
     RULE_DIAMOND_COVALENT,
     RULE_EXPERIMENTAL_OVERRIDE,
@@ -33,7 +35,12 @@ from app.constants.codes import (
     RULE_WURTZITE_EXPERIMENTAL,
     RULE_ZINC_BLENDE_COVALENT,
 )
-from app.constants.elements import ANION_CHARGES, CATION_CHARGES, DIAMOND_FORMING_ELEMENTS
+from app.constants.elements import (
+    ANION_CHARGES,
+    CATION_CHARGES,
+    DIAMOND_FORMING_ELEMENTS,
+    MULTIVALENT_ION_SYMBOLS,
+)
 from app.constants.prediction_rules import (
     IONIC_ELECTRONEGATIVITY_THRESHOLD,
     NEAR_BOUNDARY_TOLERANCE,
@@ -249,6 +256,15 @@ def _classify_ionic_pair(composition: Composition) -> IonicPair:
     cation_count = composition.counts[cation_symbol]
     anion_count = composition.counts[anion_symbol]
     if cation_count * cation_charge != anion_count * anion_charge:
+        # Fe₂O₃、Ti₂O₃、Na₂O₂、FeS₂ 这类式子本身可能合法，只是平台只收录了单一价态；
+        # 不要让学生误以为一定是下标写错了。
+        if (
+            cation_symbol in MULTIVALENT_ION_SYMBOLS
+            or anion_symbol in MULTIVALENT_ION_SYMBOLS
+        ):
+            raise DomainError(
+                Notice(ERROR_VALENCE_NOT_SUPPORTED, {"formula": composition.formula})
+            )
         raise DomainError(
             Notice(ERROR_FORMULA_CHARGE_UNBALANCED, {"formula": composition.formula})
         )
@@ -418,10 +434,11 @@ def _low_ionic_character_notice(electronegativity_difference: float) -> Notice |
 
 
 def _predict_fluorite(pair: IonicPair, antifluorite: bool) -> PredictionResult:
-    """1:2 / 2:1 离子晶体：大离子面心立方、小离子填满四面体空隙（萤石型或反萤石型）。
+    """1:2 / 2:1 离子晶体：个数少的离子按面心立方排列、个数多的离子填满四面体空隙。
 
+    1:2 时少的是阳离子（萤石型）；2:1 时少的是阴离子（反萤石型）。
     这类结构由离子个数比决定，所以不用半径比筛选（Na₂O 的比值 0.729 就略低于 0.732），
-    比值偏离理想区间时用附注提醒学生。
+    比值偏离理想区间或化合物未收录实验结构时用附注提醒学生。
     """
     prototype = PROTOTYPE_ANTIFLUORITE if antifluorite else PROTOTYPE_FLUORITE
     rule_code = (
@@ -451,10 +468,13 @@ def _predict_fluorite(pair: IonicPair, antifluorite: bool) -> PredictionResult:
 
 
 def _fluorite_caveats(pair: IonicPair, prototype: str) -> tuple[Notice, ...]:
-    """萤石型结果的附注：实验是否吻合、比值是否偏离、键的共价性。"""
+    """萤石型/反萤石型结果的附注：实验是否吻合、是否未收录、比值是否偏离、键的共价性。"""
     caveats: list[Notice] = []
     if KNOWN_IONIC_STRUCTURES.get(pair.formula_key) == prototype:
         caveats.append(Notice(CAVEAT_CONFIRMED_BY_EXPERIMENT))
+    else:
+        # 这个组成没有收录实验结构：即使半径比落在理想区间，也不能保证就是萤石型/反萤石型。
+        caveats.append(Notice(CAVEAT_STOICHIOMETRY_EMPIRICAL))
     if not RADIUS_RATIO_CUBIC_LOWER <= pair.radius_ratio <= RADIUS_RATIO_MAXIMUM:
         caveats.append(Notice(CAVEAT_STOICHIOMETRY_OUTSIDE_BAND, {"ratio": pair.radius_ratio}))
 

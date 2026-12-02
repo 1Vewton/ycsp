@@ -41,8 +41,8 @@ beforeEach(() => {
 })
 
 describe('任务请求', () => {
-  it('创建任务：POST /api/tasks，请求体只有化学式', async () => {
-    const task = taskSnapshot('pending')
+  it('创建任务：POST /api/tasks，请求体只有化学式，并保留匿名令牌', async () => {
+    const task = taskSnapshot('pending', { access_token: 'anonymous-token' })
     fetchMock.mockResolvedValue(jsonResponse({ status: 'ok', code: 'task_created', task }))
 
     await expect(createTask('NaCl')).resolves.toEqual(task)
@@ -57,41 +57,44 @@ describe('任务请求', () => {
     expect(requestHeaders().get('X-Request-ID')).toMatch(/^web-/)
   })
 
-  it('查询状态：GET /api/tasks/:id', async () => {
+  it('查询状态：GET /api/tasks/:id，匿名任务带 X-Task-Token', async () => {
     const task = taskSnapshot('running')
     fetchMock.mockResolvedValue(jsonResponse({ status: 'ok', code: 'task_ok', task }))
 
-    await expect(fetchTask(7)).resolves.toEqual(task)
+    await expect(fetchTask(7, 'anonymous-token')).resolves.toEqual(task)
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/tasks/7',
       expect.objectContaining({ method: 'GET' }),
     )
     expect(requestHeaders().get('X-Request-ID')).toMatch(/^web-/)
+    expect(requestHeaders().get('X-Task-Token')).toBe('anonymous-token')
   })
 
-  it('取消任务：POST /api/tasks/:id/cancel', async () => {
+  it('取消任务：POST /api/tasks/:id/cancel，匿名任务带 X-Task-Token', async () => {
     const task = taskSnapshot('cancelled')
     fetchMock.mockResolvedValue(jsonResponse({ status: 'ok', code: 'task_cancelled', task }))
 
-    await expect(cancelTask(7)).resolves.toEqual(task)
+    await expect(cancelTask(7, 'anonymous-token')).resolves.toEqual(task)
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/tasks/7/cancel',
       expect.objectContaining({ method: 'POST' }),
     )
     expect(requestHeaders().get('X-Request-ID')).toMatch(/^web-/)
+    expect(requestHeaders().get('X-Task-Token')).toBe('anonymous-token')
   })
 
-  it('取结构结果：GET /api/tasks/:id/result', async () => {
+  it('取结构结果：GET /api/tasks/:id/result，匿名任务带 X-Task-Token', async () => {
     fetchMock.mockResolvedValue(
       jsonResponse({ status: 'ok', code: 'task_result', result: rockSaltResult }),
     )
 
-    await expect(fetchTaskResult(7)).resolves.toEqual(rockSaltResult)
+    await expect(fetchTaskResult(7, 'anonymous-token')).resolves.toEqual(rockSaltResult)
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/tasks/7/result',
       expect.objectContaining({ method: 'GET' }),
     )
     expect(requestHeaders().get('X-Request-ID')).toMatch(/^web-/)
+    expect(requestHeaders().get('X-Task-Token')).toBe('anonymous-token')
   })
 })
 

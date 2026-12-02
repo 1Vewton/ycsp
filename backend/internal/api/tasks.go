@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/1Vewton/ycsp/backend/internal/codes"
+	"github.com/1Vewton/ycsp/backend/internal/ratelimit"
 	"github.com/1Vewton/ycsp/backend/internal/store"
 	"github.com/1Vewton/ycsp/backend/internal/tasks"
 )
@@ -33,6 +34,8 @@ type taskPayload struct {
 	FinishedAt *time.Time        `json:"finished_at"`
 	DurationMS *int64            `json:"duration_ms"`
 	Error      *taskErrorPayload `json:"error,omitempty"`
+	// AccessToken 只在创建匿名任务的成功应答里出现，之后读取任务不会再返回。
+	AccessToken string `json:"access_token,omitempty"`
 }
 
 type taskErrorPayload struct {
@@ -79,21 +82,30 @@ type taskHistoryItem struct {
 	Result     *taskHistoryResult `json:"result,omitempty"`
 }
 
-func registerTaskRoutes(router *gin.Engine, service *tasks.Service, auth authHandlers) {
-	router.POST("/api/tasks", createTaskHandler(service, auth))
-	router.GET("/api/tasks/:id", getTaskHandler(service))
-	router.GET("/api/tasks/:id/result", getTaskResultHandler(service))
-	router.POST("/api/tasks/:id/cancel", cancelTaskHandler(service))
+func registerTaskRoutes(
+	router *gin.Engine,
+	service *tasks.Service,
+	auth authHandlers,
+	creationLimiter *ratelimit.Limiter,
+) {
+	router.POST("/api/tasks", createTaskHandler(service, auth, creationLimiter))
+	router.GET("/api/tasks/:id", getTaskHandler(service, auth))
+	router.GET("/api/tasks/:id/result", getTaskResultHandler(service, auth))
+	router.POST("/api/tasks/:id/cancel", cancelTaskHandler(service, auth))
 	if auth.enabled() {
 		router.GET("/api/users/me/tasks", taskHistoryHandler(service, auth))
 	}
 }
 
-func createTaskHandler(service *tasks.Service, auth authHandlers) gin.HandlerFunc {
+func createTaskHandler(
+	service *tasks.Service,
+	auth authHandlers,
+	creationLimiter *ratelimit.Limiter,
+) gin.HandlerFunc {
 	return func(context *gin.Context) {
 		var request createTaskRequest
 		if err := context.ShouldBindJSON(&request); err != nil {
-			writeError(context, http.StatusBadRequest, codes.RequestInvalidBody, nil)
+			writeBindError(context, err)
 			return
 		}
 
@@ -110,8 +122,20 @@ func createTaskHandler(service *tasks.Service, auth authHandlers) gin.HandlerFun
 		}
 
 		// 登录了就记下任务归属；没登录也能预测（匿名任务 user_id 为 NULL）。
+		ownerID := auth.optionalUserID(context)
+		limitKey := addressLimitKey(auth.addresses.Address(context.Request))
+		if ownerID != nil {
+			limitKey = userLimitKey(*ownerID)
+		}
+		if retryAfter, blocked := consumeLimit(
+			context.Request.Context(), creationLimiter, limitKey,
+		); blocked {
+			writeTooManyAttempts(context, retryAfter)
+			return
+		}
+
 		task, err := service.Create(
-			context.Request.Context(), formula, auth.optionalUserID(context),
+			context.Request.Context(), formula, ownerID,
 		)
 		if err != nil {
 			writeServerError(context, err)
@@ -121,29 +145,23 @@ func createTaskHandler(service *tasks.Service, auth authHandlers) gin.HandlerFun
 	}
 }
 
-func getTaskHandler(service *tasks.Service) gin.HandlerFunc {
+func getTaskHandler(service *tasks.Service, auth authHandlers) gin.HandlerFunc {
 	return func(context *gin.Context) {
-		taskID, ok := parseTaskID(context)
+		task, ok := authorizedTask(context, service, auth)
 		if !ok {
-			return
-		}
-
-		task, err := service.Get(taskID)
-		if err != nil {
-			writeTaskError(context, err, context.Param("id"))
 			return
 		}
 		writeTask(context, http.StatusOK, codes.TaskOK, task)
 	}
 }
 
-func getTaskResultHandler(service *tasks.Service) gin.HandlerFunc {
+func getTaskResultHandler(service *tasks.Service, auth authHandlers) gin.HandlerFunc {
 	return func(context *gin.Context) {
-		taskID, ok := parseTaskID(context)
-		if !ok {
+		if _, ok := authorizedTask(context, service, auth); !ok {
 			return
 		}
 
+		taskID, _ := parseTaskID(context)
 		result, err := service.Result(taskID)
 		if err != nil {
 			writeTaskError(context, err, context.Param("id"))
@@ -158,13 +176,13 @@ func getTaskResultHandler(service *tasks.Service) gin.HandlerFunc {
 	}
 }
 
-func cancelTaskHandler(service *tasks.Service) gin.HandlerFunc {
+func cancelTaskHandler(service *tasks.Service, auth authHandlers) gin.HandlerFunc {
 	return func(context *gin.Context) {
-		taskID, ok := parseTaskID(context)
-		if !ok {
+		if _, ok := authorizedTask(context, service, auth); !ok {
 			return
 		}
 
+		taskID, _ := parseTaskID(context)
 		task, err := service.Cancel(taskID)
 		if err != nil {
 			writeTaskError(context, err, context.Param("id"))
@@ -172,6 +190,45 @@ func cancelTaskHandler(service *tasks.Service) gin.HandlerFunc {
 		}
 		writeTask(context, http.StatusOK, codes.TaskCancelled, task)
 	}
+}
+
+// authorizedTask 读取任务并检查访问权：
+// - 登录任务：当前会话必须属于任务所有者；
+// - 匿名任务：必须带创建时返回的 X-Task-Token。
+// 未授权统一按“任务不存在”应答，避免用编号探测别人的任务是否存在。
+func authorizedTask(
+	context *gin.Context, service *tasks.Service, auth authHandlers,
+) (*store.PredictionTask, bool) {
+	taskID, ok := parseTaskID(context)
+	if !ok {
+		return nil, false
+	}
+
+	task, err := service.Get(taskID)
+	if err != nil {
+		writeTaskError(context, err, context.Param("id"))
+		return nil, false
+	}
+	if !taskAccessAllowed(context, auth, task) {
+		writeError(context, http.StatusNotFound, codes.TaskNotFound, gin.H{
+			"task_id": context.Param("id"),
+		})
+		return nil, false
+	}
+	return task, true
+}
+
+func taskAccessAllowed(
+	context *gin.Context, auth authHandlers, task *store.PredictionTask,
+) bool {
+	if task.UserID != nil {
+		userID := auth.optionalUserID(context)
+		return userID != nil && *userID == *task.UserID
+	}
+	return tasks.AccessTokenMatches(
+		context.GetHeader(tasks.AccessTokenHeader),
+		task.AccessTokenHash,
+	)
 }
 
 // taskHistoryHandler 返回当前登录账号的预测记录；匿名任务没有归属，不在列表里。
@@ -255,11 +312,14 @@ func parseTaskID(context *gin.Context) (uint, bool) {
 }
 
 func writeTask(context *gin.Context, statusCode int, code string, task *store.PredictionTask) {
+	payload := taskToPayload(task)
+	// 明文令牌只在创建匿名任务的应答里出现；读取任务时 task.AccessToken 为空。
+	payload.AccessToken = task.AccessToken
 	context.JSON(statusCode, gin.H{
 		"service": ServiceName,
 		"status":  "ok",
 		"code":    code,
-		"task":    taskToPayload(task),
+		"task":    payload,
 	})
 }
 
